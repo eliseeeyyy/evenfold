@@ -286,13 +286,29 @@ struct RSSNewsService: NewsService {
         }
         let job = Task { await Self.download(feed, countryCode: countryCode) }
         Self.downloading[feed.url] = job
-        let articles = await job.value
+        let articles = await job.value.map(Self.withFirstSeenTime)
         Self.downloading[feed.url] = nil
         // Only keep a feed that worked, so a failed one is tried again next time.
         if !articles.isEmpty {
             Self.recentFeeds[feed.url] = (.now, articles)
         }
         return articles
+    }
+
+    /// When each story without a date was first seen, by ID, so its estimated time stays the
+    /// same on every download instead of jumping to "now" each time.
+    private static var firstSeen: [String: Date] = [:]
+
+    /// A story without a feed date gets the time it was first seen.
+    private static func withFirstSeenTime(_ article: Article) -> Article {
+        guard article.isTimeEstimated == true else { return article }
+        var article = article
+        let seen = firstSeen[article.id] ?? article.publishedAt ?? .now
+        // Keep memory small: start again after a few thousand stories.
+        if firstSeen.count > 5_000 { firstSeen.removeAll() }
+        firstSeen[article.id] = seen
+        article.publishedAt = seen
+        return article
     }
 
     /// Downloads one feed and turns it into articles.
@@ -346,18 +362,24 @@ struct RSSNewsService: NewsService {
         guard isNewsStory(title: title, tags: tags) else { return nil }
 
         let summary = cleaned(item.summary)
+        // The publish date from the feed. No date, or one that can't be read: use "now" for the
+        // moment (`articles(from:)` swaps in the time the story was first seen) and say it's estimated.
+        // A date in the future (a feed with a wrong clock) also counts as now.
+        let feedDate = FeedDate.parse(item.dateText, countryCode: countryCode)
+        let publishedAt = min(feedDate ?? .now, .now)
         return Article(
             id: item.guid.isEmpty ? link : item.guid,
             title: title,
             // Skip descriptions that are empty or just repeat the headline.
             summary: summary.isEmpty || summary == title ? nil : String(summary.prefix(600)),
             sourceName: feed.outlet,
-            publishedAt: date(from: item.dateText),
+            publishedAt: publishedAt,
             imageURL: URL(string: item.imageURL),
             articleURL: url,
             countryCode: countryCode,
             isWorldNews: feed.kind != .home && !tags.isDisjoint(with: RSSFeeds.worldSectionWords),
-            category: tags.isDisjoint(with: sportWords) ? nil : sportCategory
+            category: tags.isDisjoint(with: sportWords) ? nil : sportCategory,
+            isTimeEstimated: feedDate == nil
         )
     }
 
@@ -420,27 +442,6 @@ struct RSSNewsService: NewsService {
             // Line breaks and double spaces left behind by removed tags.
             .replacing(/\s+/, with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Ready-made date readers, one per style feeds use, e.g. "Fri, 27 Nov 2026 09:30:00 GMT".
-    /// Made once (making one is slow). Reading dates with them is safe on any thread.
-    nonisolated private static let dateFormatters: [DateFormatter] = {
-        // "X" reads a plain "Z" time zone, e.g. "Fri, 27 Nov 2026 06:39:02 Z".
-        ["EEE, dd MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm:ss X"].map { format in
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = format
-            return formatter
-        }
-    }()
-
-    /// Feeds write dates in one of two styles, e.g. "Fri, 27 Nov 2026 09:30:00 GMT"
-    /// (RSS) or "2026-11-27T09:30:00Z" (Atom).
-    nonisolated private static func date(from text: String) -> Date? {
-        for formatter in dateFormatters {
-            if let date = formatter.date(from: text) { return date }
-        }
-        return try? Date(text, strategy: .iso8601)
     }
 
     // MARK: - Matching

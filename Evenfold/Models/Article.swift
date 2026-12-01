@@ -10,7 +10,7 @@ nonisolated struct Article: Identifiable, Hashable, Codable {
     /// A short description of the story, if the news provider gives one.
     let summary: String?
     let sourceName: String
-    let publishedAt: Date?
+    var publishedAt: Date?
     let imageURL: URL?
     let articleURL: URL
     /// Two-letter code of the country the outlet is in (e.g. "de"), if known.
@@ -26,6 +26,10 @@ nonisolated struct Article: Identifiable, Hashable, Codable {
     /// Never a left-side or right-side outlet's headline. `nil` when no such outlet covers it.
     /// Filled in on Today by `DailyFoldPicker`.
     var neutralTitle: String? = nil
+    /// True when the feed gave no date (or one that couldn't be read), so `publishedAt` is
+    /// the time Evenfold first saw the story, not the time the outlet published it.
+    /// Optional so stories saved before this existed (e.g. bookmarks) still load; `nil` means no.
+    var isTimeEstimated: Bool? = nil
 
     /// The outlet's country, if known.
     var country: Country? {

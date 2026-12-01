@@ -5,14 +5,16 @@ import SwiftUI
 struct EvenfoldMark: View {
     /// How wide (and tall) the mark is.
     var size: CGFloat = 28
+    /// The mark's colour (white in dark mode, black in light mode, unless asked otherwise).
+    var color: Color = EvenfoldTheme.textPrimary
 
     var body: some View {
         Circle()
-            .strokeBorder(EvenfoldTheme.textPrimary, lineWidth: max(1, size * 0.08))
+            .strokeBorder(color, lineWidth: max(1, size * 0.08))
             // The filled left half: a full white circle with only its left half showing.
             .background {
                 Circle()
-                    .fill(EvenfoldTheme.textPrimary)
+                    .fill(color)
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: size / 2)
                     }

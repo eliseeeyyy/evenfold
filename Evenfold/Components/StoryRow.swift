@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// One story in a list: the headline, a meta line underneath, and the story's photo
-/// on the right (or a chevron when there's no photo).
+/// One story in a list: the headline, a meta line underneath, and on the right how long ago
+/// it was published (see `TimeLabel`) above the story's photo (or a chevron when there's no photo).
 /// Put several inside a `CardGroup` to get the rounded group with inset separators.
 struct StoryRow: View {
     let headline: String
@@ -15,6 +15,12 @@ struct StoryRow: View {
     var showsChevron = true
     /// Shows "◐ Both sides" for stories covered by a left-side and a right-side outlet.
     var hasBothSides = false
+    /// When the story was published: shown as "12m", "3h"… on the right. `nil` shows nothing.
+    var publishedAt: Date? = nil
+    /// True when the feed gave no date, so the time is when Evenfold first saw it ("~12m").
+    var isTimeEstimated = false
+    /// Slightly dimmer headline (85%), for older sections like "Earlier Today".
+    var isDimmed = false
 
     /// The photo's size, growing a little with Dynamic Type.
     @ScaledMetric(relativeTo: .headline) private var thumbnailSize: CGFloat = 72
@@ -24,7 +30,7 @@ struct StoryRow: View {
             VStack(alignment: .leading, spacing: EvenfoldTheme.gapTiny) {
                 Text(headline)
                     .font(EvenfoldTheme.Fonts.rowTitle)
-                    .foregroundStyle(EvenfoldTheme.textPrimary)
+                    .foregroundStyle(EvenfoldTheme.textPrimary.opacity(isDimmed ? 0.85 : 1))
                     .multilineTextAlignment(.leading)
                     .lineLimit(3)
 
@@ -47,15 +53,21 @@ struct StoryRow: View {
 
             Spacer(minLength: 0)
 
-            if let imageURL {
-                NewsImage(url: imageURL)
-                    .frame(width: thumbnailSize, height: thumbnailSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            } else if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
-                    .foregroundStyle(EvenfoldTheme.textTertiary)
-                    .accessibilityHidden(true)
+            // On the right: how long ago, then the photo (or a chevron).
+            VStack(alignment: .trailing, spacing: EvenfoldTheme.gapSmall) {
+                if let publishedAt {
+                    TimeLabel(date: publishedAt, isEstimated: isTimeEstimated)
+                }
+                if let imageURL {
+                    NewsImage(url: imageURL)
+                        .frame(width: thumbnailSize, height: thumbnailSize)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
+                        .foregroundStyle(EvenfoldTheme.textTertiary)
+                        .accessibilityHidden(true)
+                }
             }
         }
         .padding(.horizontal, EvenfoldTheme.cardPadding)
@@ -70,6 +82,8 @@ struct StoryRow: View {
 /// A rounded group of rows on the card colour, with thin separators between them
 /// that start at the text (not the edge), like Apple's Settings.
 struct CardGroup<Content: View>: View {
+    /// How round the corners are (the usual card corner unless asked otherwise).
+    var cornerRadius: CGFloat = EvenfoldTheme.cornerCard
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -87,8 +101,8 @@ struct CardGroup<Content: View>: View {
                 }
             }
         }
-        .background(EvenfoldTheme.card, in: EvenfoldTheme.cardShape)
-        .clipShape(EvenfoldTheme.cardShape)
+        .background(EvenfoldTheme.card, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 

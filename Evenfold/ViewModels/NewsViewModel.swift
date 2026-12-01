@@ -75,6 +75,49 @@ final class NewsViewModel {
     /// The news provider. Pass a different one here to switch APIs.
     private let service: NewsService
 
+    // MARK: New stories while reading
+
+    /// How many stories the last check found that aren't on screen yet ("3 new"). 0 hides the badge.
+    private(set) var newStoryCount = 0
+    /// The fresh list from the last check, waiting until the person taps "3 new" (or pulls to refresh),
+    /// so the list never moves while they're reading.
+    private var waitingArticles: [Article]?
+    /// The country and topic on screen, so the check asks for the same ones.
+    private var shownCountryCode: String?
+    private var shownTopic: Topic = .all
+
+    /// Called every 5 minutes while Today is open: gets the latest stories from the same feeds the
+    /// app already uses (no NewsData requests), and counts the ones that aren't on screen yet.
+    /// Nothing on screen changes; the "3 new" badge appears instead.
+    func checkForNewStories() async {
+        guard case .loaded(let shown) = state, let countryCode = shownCountryCode else { return }
+        let topic = shownTopic
+        guard let latest = try? await service.fetchTopHeadlines(
+            for: Country.with(code: countryCode), topic: topic, refresh: true, onUpdate: { _ in }
+        ), !Task.isCancelled, countryCode == shownCountryCode, topic == shownTopic else { return }
+
+        let shownIDs = Set(shown.map(\.id))
+        let newCount = latest.filter { !shownIDs.contains($0.id) }.count
+        newsLog("\(countryCode): check for new stories found \(newCount)")
+        guard newCount > 0 else { return }
+        waitingArticles = latest
+        newStoryCount = newCount
+    }
+
+    /// Puts the waiting new stories on screen (after a tap on "3 new") and hides the badge.
+    /// The Daily Fold stays the same while it's still in the list.
+    func showNewStories() async {
+        guard let latest = waitingArticles, let countryCode = shownCountryCode else { return }
+        waitingArticles = nil
+        newStoryCount = 0
+        state = .loaded(withNeutralTitles(latest))
+        refreshFoldedStories()
+        if shownTopic == .all {
+            // Centrist headlines and "Both sides" for the new stories.
+            _ = await pickDailyFold(from: latest, in: Country.with(code: countryCode))
+        }
+    }
+
     /// The country + topic whose news is currently on screen, e.g. "de-politics".
     /// Used to avoid downloading the same news again when you come back to Home.
     private var loadedKey: String?
@@ -100,6 +143,11 @@ final class NewsViewModel {
         defer { newsLog("\(countryCode): all stories on screen after \(secondsSince(start)) (\(articles.count) stories)") }
         // Forget the old news until the new news has arrived successfully.
         loadedKey = nil
+        // A fresh load replaces anything waiting behind the "3 new" badge.
+        waitingArticles = nil
+        newStoryCount = 0
+        shownCountryCode = countryCode
+        shownTopic = topic
 
         if showSpinner {
             state = .loading
