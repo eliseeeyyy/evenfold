@@ -1,0 +1,608 @@
+import Foundation
+import FoundationModels
+import os
+
+/// One article shown on a country's card in "How Europe sees it".
+nonisolated struct CoverageArticle: Codable, Hashable, Identifiable {
+    let title: String
+    let outlet: String
+    let url: URL
+
+    var id: URL { url }
+}
+
+/// How one country's outlets cover a story.
+nonisolated struct CountryCoverage: Codable, Hashable, Identifiable {
+    /// Two-letter code, e.g. "ie".
+    let countryCode: String
+    let countryName: String
+    /// The outlets the articles came from, e.g. ["The Irish Times", "RTÉ"].
+    let outlets: [String]
+    /// A 2–4 word label for what these outlets focus on, e.g. "Housing costs".
+    let focus: String?
+    /// One or two sentences on how these outlets frame the story.
+    let framing: String?
+    /// How these outlets connect the story to their own country, if they do.
+    let localAngle: String?
+    /// A short excerpt from the outlets' own description of the story (shown when there's no analysis).
+    var excerpt: String? = nil
+    /// Up to 2 articles, each with a "Read" link.
+    let articles: [CoverageArticle]
+
+    var id: String { countryCode }
+}
+
+/// The comparison across every country: what they share, and where they differ.
+nonisolated struct EuropeComparison: Codable, Hashable {
+    let commonGround: String
+    let differences: [String]
+}
+
+/// Everything "How Europe sees it" shows for one story (this is what gets cached).
+nonisolated struct EuropeAnalysis: Codable {
+    let countries: [CountryCoverage]
+    let comparison: EuropeComparison?
+    /// False when Apple Intelligence wasn't available, so only the coverage is shown.
+    let isAnalysed: Bool
+    /// Set when no other country covered the story itself, so the cards are about
+    /// the wider topic instead, e.g. "Professional snooker". `nil` means the story itself.
+    var widerTopic: String? = nil
+}
+
+/// What the quick check on the button found.
+nonisolated struct EuropeQuickCheck: Equatable {
+    /// Other countries with coverage.
+    let countries: [String]
+    /// True when that coverage is of the wider topic, not the story itself.
+    let isWiderTopic: Bool
+}
+
+/// Does the work behind "How Europe sees it":
+/// 1. Apple Intelligence picks 3–5 search terms from the Fold's headline and facts.
+/// 2. Every outlet's free RSS feed is read and searched for those terms.
+///    If that finds 1 or 2 other countries, NewsData is searched too (on the same outlets only).
+/// 3. Articles from the last 72 hours are grouped by the outlet's country (up to 2 per country).
+/// 4. For each country, Apple Intelligence analyses its outlets' headlines and descriptions:
+///    what they focus on, how they frame the story, and any local angle.
+/// 5. Finally it compares the countries: what they all report, and where they differ.
+///
+/// If no other country has covered the story itself (common for national news, e.g. UK sport),
+/// it falls back to the wider topic: Apple Intelligence names the topic (e.g. "Professional snooker")
+/// and its search terms, and the same steps run for that topic, leaving out the story's own country.
+struct EuropeCoverageFinder {
+
+    /// At least this many countries (other than the story's own) are needed to show anything.
+    static let minimumOtherCountries = 1
+    /// If the feeds find fewer other countries than this, NewsData is searched as well.
+    static let enoughOtherCountries = 3
+    /// The most articles kept for each country.
+    static let maxArticlesPerCountry = 2
+    /// Only articles from the last 72 hours count.
+    static let maxArticleAge: TimeInterval = 72 * 60 * 60
+
+    /// Finished results, kept for 6 hours per story so the same work isn't repeated.
+    /// (Only results with coverage are kept, so a story can still be found once other countries pick it up.)
+    static let cache = ResultCache<EuropeAnalysis>(name: "how-europe-sees-it-v3", maxAge: 6 * 60 * 60)
+
+    private let feeds = RSSNewsService()
+    private let news = NewsDataService()
+    private let logger = Logger(subsystem: "Evenfold", category: "EuropeCoverageFinder")
+
+    /// True when Apple Intelligence can be used on this device.
+    var isAvailable: Bool {
+        SystemLanguageModel.default.isAvailable
+    }
+
+    // MARK: - Quick check
+
+    /// Search terms already picked for each story, so the quick check and the full search
+    /// use the same ones (and Apple Intelligence isn't asked twice).
+    private static var termsByStory: [String: [String]] = [:]
+
+    /// A quick, free check using the RSS feeds only (no NewsData requests):
+    /// the countries other than the story's own whose outlets cover it.
+    /// Shown on the button, so people can see whether there's anything before tapping.
+    /// If no other country covers the story itself, it checks the wider topic instead.
+    func quickCheck(for story: FoldStory) async -> EuropeQuickCheck {
+        let feedStories = await feedArticles()
+        let terms = await searchTerms(for: story)
+        let exact = Self.grouped(feedStories, terms: terms).map(\.code).filter { $0 != story.country.code }
+        if !exact.isEmpty {
+            return EuropeQuickCheck(countries: exact, isWiderTopic: false)
+        }
+
+        guard let topic = await widerTopic(for: story) else {
+            return EuropeQuickCheck(countries: [], isWiderTopic: false)
+        }
+        let topicCountries = Self.grouped(feedStories, terms: topic.terms, widerTopic: true, excluding: story.country.code).map(\.code)
+        return EuropeQuickCheck(countries: topicCountries, isWiderTopic: !topicCountries.isEmpty)
+    }
+
+    // MARK: - The wider topic (when the story itself isn't covered elsewhere)
+
+    /// The topics already picked for each story, so Apple Intelligence isn't asked twice.
+    private static var topicByStory: [String: (label: String, terms: [String])] = [:]
+
+    /// The wider topic of a story and 2–5 search terms for it,
+    /// e.g. ("Professional snooker", ["snooker", "World Snooker Tour"]). `nil` if there's no clear one.
+    func widerTopic(for story: FoldStory) async -> (label: String, terms: [String])? {
+        if let saved = Self.topicByStory[story.id] {
+            return saved
+        }
+
+        // Only Apple Intelligence can name a topic well. A guess from the headline's words
+        // (e.g. "payments") would match unrelated stories, so without it there's no fallback.
+        var topic: (label: String, terms: [String])?
+        if isAvailable {
+            let prompt = """
+            Headline: \(story.headline)
+            Topic: \(story.category)
+            Facts:
+            \(story.facts.map { "- \($0)" }.joined(separator: "\n"))
+            """
+            if let reply = await generate(
+                WiderTopic.self,
+                prompt: prompt,
+                instructions: Self.topicInstructions,
+                jsonShape: #"{"label": "2 to 4 words", "terms": ["term one", "term two"]}"#
+            ) {
+                let terms = reply.terms
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) }
+                    .filter {
+                        $0.count >= 3
+                            && !Self.commonWords.contains($0.lowercased())
+                            && !Self.genericNames.contains($0.lowercased())
+                            && !Self.tooBroadTopics.contains($0.lowercased())
+                    }
+                if !terms.isEmpty {
+                    topic = (reply.label.trimmingCharacters(in: .whitespacesAndNewlines), Array(terms.prefix(5)))
+                }
+            }
+        }
+        if let topic {
+            Self.topicByStory[story.id] = topic
+            foldLog("How Europe sees it: wider topic \"\(topic.label)\" with terms \(topic.terms)")
+        }
+        return topic
+    }
+
+    /// Finds coverage of the wider topic, leaving out the story's own country.
+    func topicCoverage(for terms: [String], storyCountry: String) async -> [(code: String, articles: [Article])] {
+        var found = await feedArticles()
+        var groups = Self.grouped(found, terms: terms, widerTopic: true, excluding: storyCountry)
+        // A few countries, but not many? Also search NewsData for more.
+        if !groups.isEmpty && groups.count < Self.enoughOtherCountries {
+            found += await newsDataArticles(for: terms)
+            groups = Self.grouped(found, terms: terms, widerTopic: true, excluding: storyCountry)
+        }
+        foldLog("How Europe sees it: wider topic covered in \(groups.map(\.code))")
+        return groups
+    }
+
+    // MARK: - 1. Search terms
+
+    /// 3–5 search terms for the story, e.g. ["Spain", "election", "Sánchez"].
+    func searchTerms(for story: FoldStory) async -> [String] {
+        if let saved = Self.termsByStory[story.id] {
+            return saved
+        }
+        let terms = await pickTerms(for: story)
+        Self.termsByStory[story.id] = terms
+        foldLog("How Europe sees it: search terms \(terms) for \"\(story.headline)\"")
+        return terms
+    }
+
+    /// Asks Apple Intelligence for the terms, or uses the simple backup.
+    private func pickTerms(for story: FoldStory) async -> [String] {
+        if isAvailable {
+            let prompt = """
+            Headline: \(story.headline)
+            Facts:
+            \(story.facts.map { "- \($0)" }.joined(separator: "\n"))
+            """
+            let reply = await generate(
+                SearchTerms.self,
+                prompt: prompt,
+                instructions: Self.termsInstructions,
+                jsonShape: #"{"terms": ["term one", "term two", "term three"]}"#
+            )
+            let cleaned = (reply?.terms ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)) }
+                .filter { !$0.isEmpty }
+            if cleaned.count >= 2 {
+                return Array(cleaned.prefix(5))
+            }
+            foldLog("How Europe sees it: Apple Intelligence gave no search terms, using the backup")
+        }
+        // Backup: names and the longest words in the headline.
+        return Self.simpleTerms(from: story.headline, facts: story.facts)
+    }
+
+    // MARK: - 2 and 3. Find coverage and group by country
+
+    /// Finds coverage of the story and groups it by country, countries with the most articles first.
+    func coverage(for terms: [String], storyCountry: String) async -> [(code: String, articles: [Article])] {
+        // First the free RSS feeds.
+        var found = await feedArticles()
+        var groups = Self.grouped(found, terms: terms)
+        foldLog("How Europe sees it: feeds found \(groups.map(\.code))")
+
+        // Some other countries, but not many? Also search NewsData (on the same outlets) for more.
+        // (If the feeds found no other country at all, NewsData rarely does either, so its
+        // limited free requests are saved.)
+        let otherCount = groups.filter { $0.code != storyCountry }.count
+        if otherCount > 0 && otherCount < Self.enoughOtherCountries {
+            found += await newsDataArticles(for: terms)
+            groups = Self.grouped(found, terms: terms)
+            foldLog("How Europe sees it: with NewsData \(groups.map(\.code))")
+        }
+        return groups
+    }
+
+    /// Reads every outlet's RSS feed at the same time. A feed that fails just adds nothing.
+    private func feedArticles() async -> [Article] {
+        await withTaskGroup(of: [Article].self) { group in
+            for source in EuropeSourceDirectory.feedSources {
+                guard let address = source.feed, let url = URL(string: address) else { continue }
+                group.addTask {
+                    await feeds.articles(fromFeedAt: url, outlet: source.name, countryCode: source.country)
+                }
+            }
+            var all: [Article] = []
+            var emptyFeeds = 0
+            for await articles in group {
+                all += articles
+                if articles.isEmpty { emptyFeeds += 1 }
+            }
+            foldLog("How Europe sees it: read \(all.count) stories from feeds (\(emptyFeeds) feeds gave nothing)")
+            return all
+        }
+    }
+
+    /// Searches NewsData for the terms on our outlets, 5 outlets per request.
+    /// Never fails: if NewsData can't be used (no key, allowance used up), it just adds nothing.
+    private func newsDataArticles(for terms: [String]) async -> [Article] {
+        // e.g. "Spain" OR "election" OR "Sánchez"
+        let query = terms.map { "\"\($0)\"" }.joined(separator: " OR ")
+        var found: [Article] = []
+        for group in Self.groupsOfFive(EuropeSourceDirectory.searchDomains) {
+            do {
+                found += try await news.search(query, domains: group)
+            } catch NewsServiceError.limitReached, NewsServiceError.missingAPIKey {
+                // No point trying the other groups.
+                logger.notice("NewsData can't be used right now; using the feeds only.")
+                break
+            } catch {
+                logger.notice("A group of outlets couldn't be searched: \(String(describing: error))")
+            }
+        }
+        return found
+    }
+
+    /// Keeps recent articles from our outlets that are really about the story, then groups them by country.
+    /// An article counts when it mentions at least 2 of the terms, including at least one
+    /// distinctive one (a name, place or organisation, e.g. "Springboks"), so everyday words
+    /// like "Monday" or "minister" alone never make a match.
+    /// With no distinctive terms at all, it needs 3 of them.
+    /// For the wider topic, one topic term is enough (e.g. "snooker"), and the story's own country is left out.
+    private static func grouped(
+        _ articles: [Article],
+        terms: [String],
+        widerTopic: Bool = false,
+        excluding excludedCountry: String? = nil
+    ) -> [(code: String, articles: [Article])] {
+        let cutoff = Date.now.addingTimeInterval(-maxArticleAge)
+        let distinctive = widerTopic ? [] : terms.filter { isDistinctive($0) }
+        let needed = widerTopic ? 1 : (distinctive.isEmpty ? 3 : min(2, terms.count))
+        var seenLinks = Set<String>()
+        var seenTitles = Set<String>()
+        var byCountry: [String: [(article: Article, score: Int)]] = [:]
+
+        for article in articles {
+            // Feeds sometimes leave out the date; their stories are the latest ones anyway.
+            if let published = article.publishedAt, published < cutoff { continue }
+            guard let outlet = EuropeSourceDirectory.outlet(for: article.articleURL),
+                  outlet.country != excludedCountry else { continue }
+
+            // The same story can come from both a feed and NewsData: keep it once.
+            let link = article.articleURL.host().map { $0 + article.articleURL.path() } ?? article.articleURL.absoluteString
+            let simpleTitle = article.title.lowercased().filter { $0.isLetter || $0.isNumber }
+            guard seenLinks.insert(link).inserted, seenTitles.insert(simpleTitle).inserted else { continue }
+
+            let score = matches(terms, in: article)
+            guard score >= needed else { continue }
+            if !distinctive.isEmpty && matches(distinctive, in: article) == 0 { continue }
+            byCountry[outlet.country, default: []].append((article, score))
+        }
+
+        // Best matches first (then newest), up to 2 per country.
+        let countryOrder = EuropeSourceDirectory.countryCodes
+        return byCountry
+            .map { code, scored in
+                let best = scored
+                    .sorted { ($0.score, $0.article.publishedAt ?? .distantPast) > ($1.score, $1.article.publishedAt ?? .distantPast) }
+                    .prefix(maxArticlesPerCountry)
+                    .map(\.article)
+                return (code: code, articles: Array(best))
+            }
+            // Most articles first; ties keep the order of the sources file.
+            .sorted {
+                if $0.articles.count != $1.articles.count { return $0.articles.count > $1.articles.count }
+                return (countryOrder.firstIndex(of: $0.code) ?? 0) < (countryOrder.firstIndex(of: $1.code) ?? 0)
+            }
+    }
+
+    // MARK: - 4. Analyse one country
+
+    /// What this country's outlets focus on, how they frame the story, and any local angle,
+    /// based only on their headlines and descriptions. `nil` if it can't be written.
+    /// - Parameter widerTopic: Set when these articles are about the wider topic, not the story itself.
+    func analyse(countryName: String, story: FoldStory, articles: [Article], widerTopic: String? = nil) async -> CountryAnalysis? {
+        guard isAvailable else { return nil }
+
+        let articleTexts = articles.map { article in
+            var text = "Outlet: \(Self.outletName(for: article))\nHeadline: \(article.title)"
+            if let summary = article.summary {
+                text += "\nDescription: \(summary.prefix(400))"
+            }
+            return text
+        }
+        let prompt: String
+        if let widerTopic {
+            prompt = """
+            The wider topic: \(widerTopic)
+
+            Recent articles about this topic from outlets in \(countryName):
+            \(articleTexts.joined(separator: "\n\n"))
+            """
+        } else {
+            prompt = """
+            The story: \(story.headline)
+            What all outlets agree on:
+            \(story.facts.map { "- \($0)" }.joined(separator: "\n"))
+
+            How outlets in \(countryName) cover it:
+            \(articleTexts.joined(separator: "\n\n"))
+            """
+        }
+
+        let analysis = await generate(
+            CountryAnalysis.self,
+            prompt: prompt,
+            instructions: widerTopic == nil ? Self.analysisInstructions : Self.topicAnalysisInstructions,
+            jsonShape: #"{"focus": "2 to 4 words", "framing": "one or two sentences", "localAngle": "one sentence, or empty"}"#
+        )
+        guard let analysis, !analysis.framing.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return analysis
+    }
+
+    // MARK: - 5. Compare the countries
+
+    /// What every country reports in common, and where their framing differs.
+    func compare(_ countries: [CountryCoverage], story: FoldStory, widerTopic: String? = nil) async -> EuropeComparison? {
+        let analysed = countries.filter { $0.framing != nil }
+        guard isAvailable, analysed.count >= 2 else { return nil }
+
+        let summaries = analysed.map { country in
+            "\(country.countryName) (focus: \(country.focus ?? "not given")): \(country.framing ?? "")"
+        }
+        let prompt = """
+        \(widerTopic.map { "The wider topic: \($0)" } ?? "The story: \(story.headline)")
+
+        How outlets in each country frame it:
+        \(summaries.joined(separator: "\n"))
+        """
+
+        guard let overview = await generate(
+            EuropeOverview.self,
+            prompt: prompt,
+            instructions: Self.comparisonInstructions,
+            jsonShape: #"{"commonGround": "one sentence", "differences": ["point naming countries", "point naming countries"]}"#
+        ) else { return nil }
+
+        let differences = overview.differences
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return EuropeComparison(commonGround: overview.commonGround, differences: Array(differences.prefix(3)))
+    }
+
+    /// The outlet's name from `EuropeSources.json` (e.g. "BBC News"), or the name the feed gave.
+    static func outletName(for article: Article) -> String {
+        EuropeSourceDirectory.outlet(for: article.articleURL)?.name ?? article.sourceName
+    }
+
+    // MARK: - Asking Apple Intelligence
+
+    /// Asks the model to fill in `T`. If Apple's default safety filter blocks it (common for news
+    /// about crime, war or politics), tries once more in Apple's mode for summarising news,
+    /// which only answers in plain text, so the same fields are asked for as JSON.
+    private func generate<T: Generable & Decodable>(
+        _ type: T.Type,
+        prompt: String,
+        instructions: String,
+        jsonShape: String
+    ) async -> T? {
+        do {
+            let session = LanguageModelSession(instructions: instructions)
+            return try await session.respond(to: prompt, generating: T.self).content
+        } catch {
+            foldLog("How Europe sees it: Apple Intelligence failed (\(String(describing: error))), trying news mode")
+        }
+
+        do {
+            let newsModel = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+            let session = LanguageModelSession(model: newsModel, instructions: instructions)
+            let reply = try await session.respond(to: prompt + "\n\nAnswer only with JSON in this shape:\n" + jsonShape).content
+            // The model sometimes wraps the JSON in extra text, so keep only the part in { }.
+            guard
+                let start = reply.firstIndex(of: "{"),
+                let end = reply.lastIndex(of: "}"),
+                let data = String(reply[start...end]).data(using: .utf8)
+            else { return nil }
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            foldLog("How Europe sees it: news mode failed too (\(String(describing: error)))")
+            return nil
+        }
+    }
+
+    // MARK: - Helpers
+
+    /// True for a term that points to this particular story: a name, place or organisation
+    /// (starts with a capital), but not a weekday, month, job title or other everyday capitalised word.
+    private static func isDistinctive(_ term: String) -> Bool {
+        guard let first = term.first, first.isUppercase || first.isNumber, term.count >= 2 else { return false }
+        return !genericNames.contains(term.lowercased())
+    }
+
+    /// Capitalised words that appear in lots of unrelated stories.
+    private static let genericNames: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "january", "february", "march", "april", "may", "june", "july", "august",
+        "september", "october", "november", "december",
+        "minister", "president", "prime minister", "police", "government", "lord", "street",
+        "city", "court", "council", "mp", "mps", "north", "south", "east", "west", "world",
+        "new", "national", "international", "europe", "european", "man", "woman",
+    ]
+
+    /// How many of the terms appear in the article's headline or description, as whole words
+    /// (so "PP" doesn't match inside "happy"). Capitals and accents are ignored, except for
+    /// abbreviations in capitals like "PP" or "EU", which must match exactly.
+    private static func matches(_ terms: [String], in article: Article) -> Int {
+        let text = article.title + " " + (article.summary ?? "")
+        return terms.filter { term in
+            let pattern = "\\b" + NSRegularExpression.escapedPattern(for: term) + "\\b"
+            let isAbbreviation = term == term.uppercased() && term.count <= 5
+            let options: String.CompareOptions = isAbbreviation
+                ? [.regularExpression]
+                : [.regularExpression, .caseInsensitive, .diacriticInsensitive]
+            return text.range(of: pattern, options: options) != nil
+        }.count
+    }
+
+    /// Splits a list into groups of up to 5.
+    private static func groupsOfFive(_ items: [String]) -> [[String]] {
+        stride(from: 0, to: items.count, by: 5).map { Array(items[$0..<min($0 + 5, items.count)]) }
+    }
+
+    /// Backup search terms when Apple Intelligence can't pick them, up to 4:
+    /// names first (capitalised words and abbreviations), then the longest other words. Common words are skipped,
+    /// and so is the headline's first word, which is capitalised anyway (e.g. "Fresh", "Disgraced"),
+    /// unless the facts also use it with a capital (e.g. "France").
+    private static func simpleTerms(from headline: String, facts: [String]) -> [String] {
+        let words = headline.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let factWords = Set(facts.joined(separator: " ").split(whereSeparator: { !$0.isLetter }).map(String.init))
+
+        var names: [String] = []
+        for (index, word) in words.enumerated() {
+            // Names of 3+ letters (e.g. "Vox"), or abbreviations in capitals (e.g. "PP", "EU").
+            let isAbbreviation = word.count >= 2 && word == word.uppercased() && word.contains(where: \.isLetter)
+            guard word.count >= 3 || isAbbreviation, word.first?.isUppercase == true,
+                  !commonWords.contains(word.lowercased()), !genericNames.contains(word.lowercased()),
+                  !names.contains(word) else { continue }
+            // The first word is only a name if the facts use it with a capital too.
+            if index == 0 && !factWords.contains(word) { continue }
+            names.append(word)
+        }
+        let others = words
+            .filter { $0.count >= 6 && !commonWords.contains($0.lowercased()) && !names.contains($0) }
+            .sorted { $0.count > $1.count }
+        return Array((names + others).prefix(4))
+    }
+
+    /// Topic terms so broad they'd match almost any story, so they're never searched for on their own.
+    private static let tooBroadTopics: Set<String> = [
+        "politics", "political", "sport", "sports", "economy", "business", "health", "society", "culture",
+        "crime", "news", "world", "media", "entertainment", "technology", "science", "uk", "britain",
+    ]
+
+    /// Everyday words that don't help find a particular story.
+    private static let commonWords: Set<String> = [
+        "the", "and", "but", "for", "its", "has", "was", "are", "not", "how", "why", "who", "new", "top", "say",
+        "about", "after", "again", "against", "amid", "before", "being", "could", "during", "every",
+        "everything", "first", "fresh", "from", "government", "have", "into", "last", "latest", "more",
+        "most", "news", "over", "people", "said", "says", "should", "their", "there", "these", "this",
+        "under", "voices", "what", "when", "where", "which", "while", "will", "with", "would", "year", "years",
+    ]
+
+    // MARK: - What the model is told
+
+    private static let termsInstructions = """
+        You pick search terms for finding news coverage of one event.
+        Choose 3 to 5 short terms that headlines about this event would contain:
+        names of people, places, organisations, or the key subject.
+        Use 1 to 3 words per term. Use only words that appear in the text.
+        """
+
+    private static let analysisInstructions = """
+        You analyse how news outlets from one country cover a story.
+        Use only the headlines and descriptions from those outlets.
+        Say what they focus on and which angle, consequence or concern they emphasise
+        compared with the plain facts of the story.
+        Be neutral and specific. Never add facts, names, numbers or opinions that are not in their text.
+        Do not judge whether the outlets are right or wrong.
+        """
+
+    private static let topicInstructions = """
+        A news story is only covered in its own country. Name the wider topic that outlets
+        in other European countries might also be covering, and 2 to 5 search terms for it:
+        the sport, institution, policy area, industry or issue.
+        Avoid names of people or places that only matter to this one story.
+        Use 1 to 3 words per term, words that headlines about the topic would contain.
+        """
+
+    private static let topicAnalysisInstructions = """
+        You analyse how news outlets from one country are covering a wider topic.
+        The articles are about the topic in general, not one particular story.
+        Say which part of the topic they focus on and which angle or concern they emphasise.
+        Use only the headlines and descriptions given.
+        Be neutral and specific. Never add facts, names, numbers or opinions that are not in their text.
+        """
+
+    private static let comparisonInstructions = """
+        You compare how outlets in different European countries frame the same story.
+        Use only the summaries you are given. Name the countries when describing differences.
+        Be neutral. Never add facts that are not in the summaries.
+        """
+}
+
+// MARK: - What the model fills in
+
+// `@Generable` tells the model to answer by filling in these exact fields.
+// They're also `Codable`, so the JSON reply from news mode can be decoded into them.
+
+@Generable
+nonisolated struct SearchTerms: Codable {
+    @Guide(description: "3 to 5 short search terms that news headlines about this event would contain", .minimumCount(3), .maximumCount(5))
+    var terms: [String]
+}
+
+@Generable
+nonisolated struct CountryAnalysis: Codable {
+    @Guide(description: "A 2 to 4 word label for what these outlets focus on, e.g. \"Housing costs\" or \"Impact on the EU\"")
+    var focus: String
+
+    @Guide(description: "One or two neutral sentences on how these outlets frame the story: what they emphasise and which angle they take, based only on their headlines and descriptions")
+    var framing: String
+
+    @Guide(description: "One sentence on how these outlets connect the story to their own country, only if their text does; otherwise empty")
+    var localAngle: String?
+}
+
+@Generable
+nonisolated struct WiderTopic: Codable {
+    @Guide(description: "A 2 to 4 word name for the wider topic, e.g. \"Professional snooker\" or \"House of Lords reform\"")
+    var label: String
+
+    @Guide(description: "2 to 5 short search terms for the topic that headlines would contain", .minimumCount(2), .maximumCount(5))
+    var terms: [String]
+}
+
+@Generable
+nonisolated struct EuropeOverview: Codable {
+    @Guide(description: "One neutral sentence on what the outlets in every country report in common")
+    var commonGround: String
+
+    @Guide(description: "Up to 3 short points on how the framing differs between countries, each naming the countries", .maximumCount(3))
+    var differences: [String]
+}

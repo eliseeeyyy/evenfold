@@ -1,0 +1,184 @@
+import SwiftUI
+
+/// One story in a list: the headline, a meta line underneath, and the story's photo
+/// on the right (or a chevron when there's no photo).
+/// Put several inside a `CardGroup` to get the rounded group with inset separators.
+struct StoryRow: View {
+    let headline: String
+    /// e.g. "Politics · 2h ago · BBC News".
+    let meta: String
+    /// Shows the tiny coverage bar when the outlets' leans are known.
+    var coverage: Coverage? = nil
+    /// The story's photo, shown as a small square on the right.
+    var imageURL: URL? = nil
+    /// Hide the chevron for rows that don't open another page.
+    var showsChevron = true
+    /// Shows "◐ Both sides" for stories covered by a left-side and a right-side outlet.
+    var hasBothSides = false
+
+    /// The photo's size, growing a little with Dynamic Type.
+    @ScaledMetric(relativeTo: .headline) private var thumbnailSize: CGFloat = 72
+
+    var body: some View {
+        HStack(spacing: EvenfoldTheme.gapMedium) {
+            VStack(alignment: .leading, spacing: EvenfoldTheme.gapTiny) {
+                Text(headline)
+                    .font(EvenfoldTheme.Fonts.rowTitle)
+                    .foregroundStyle(EvenfoldTheme.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+
+                Text(verbatim: meta)
+                    .font(EvenfoldTheme.Fonts.meta)
+                    .foregroundStyle(EvenfoldTheme.textSecondary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+
+                if hasBothSides {
+                    BothSidesLabel()
+                }
+
+                if let coverage {
+                    CoverageBar(coverage: coverage, isCompact: true)
+                        .foregroundStyle(EvenfoldTheme.textPrimary)
+                        .padding(.top, EvenfoldTheme.gapTiny)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            if let imageURL {
+                NewsImage(url: imageURL)
+                    .frame(width: thumbnailSize, height: thumbnailSize)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
+                    .foregroundStyle(EvenfoldTheme.textTertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, EvenfoldTheme.cardPadding)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        // VoiceOver reads the row as one item.
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A rounded group of rows on the card colour, with thin separators between them
+/// that start at the text (not the edge), like Apple's Settings.
+struct CardGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Goes through each row, adding a separator under all but the last.
+            Group(subviews: content) { rows in
+                ForEach(rows) { row in
+                    row
+                    if row.id != rows.last?.id {
+                        Rectangle()
+                            .fill(EvenfoldTheme.separator)
+                            .frame(height: 0.5)
+                            .padding(.leading, EvenfoldTheme.cardPadding)
+                    }
+                }
+            }
+        }
+        .background(EvenfoldTheme.card, in: EvenfoldTheme.cardShape)
+        .clipShape(EvenfoldTheme.cardShape)
+    }
+}
+
+/// A section title above a group, e.g. "More Folds", with an optional button on the right.
+struct SectionHeader<Trailing: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(EvenfoldTheme.Fonts.headline)
+                .foregroundStyle(EvenfoldTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            trailing
+                .font(EvenfoldTheme.Fonts.body)
+                .foregroundStyle(EvenfoldTheme.textSecondary)
+        }
+    }
+}
+
+extension SectionHeader where Trailing == EmptyView {
+    init(_ title: LocalizedStringKey) {
+        self.init(title: title) { EmptyView() }
+    }
+}
+
+/// A small uppercase label above a group, e.g. "WHAT EVERYONE AGREES ON",
+/// lined up with the text inside the group.
+struct GroupLabel: View {
+    let title: LocalizedStringKey
+
+    init(_ title: LocalizedStringKey) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .evenfoldSectionLabel()
+            .padding(.horizontal, EvenfoldTheme.cardPadding)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension Date {
+    /// Short "time ago" text, e.g. "now", "5m ago", "2h ago", "3d ago".
+    var timeAgo: String {
+        let seconds = max(0, Int(Date.now.timeIntervalSince(self)))
+        switch seconds {
+        case ..<60: return String(localized: "now")
+        case ..<3_600: return String(localized: "\(seconds / 60)m ago")
+        case ..<86_400: return String(localized: "\(seconds / 3_600)h ago")
+        default: return String(localized: "\(seconds / 86_400)d ago")
+        }
+    }
+}
+
+#Preview("StoryRow · dark") {
+    ScrollView {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
+            SectionHeader(title: "More Folds") {
+                Button("See All") {}
+            }
+            CardGroup {
+                StoryRow(headline: "European leaders meet to discuss new climate targets for 2030", meta: "Politics · 2h ago · BBC News", imageURL: URL(string: "https://picsum.photos/300"))
+                StoryRow(headline: "French parliament passes revised pension bill by narrow margin", meta: "Politics · 3h ago · Le Monde", coverage: Coverage(sideA: 2, sideB: 2))
+                StoryRow(headline: "Germany sets 2030 deadline for gas boilers", meta: "Energy · 5h ago · Der Spiegel")
+            }
+        }
+        .padding(EvenfoldTheme.screenPadding)
+    }
+    .evenfoldScreen()
+    .preferredColorScheme(.dark)
+}
+
+#Preview("StoryRow · light") {
+    ScrollView {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
+            SectionHeader(title: "More Folds") {
+                Button("See All") {}
+            }
+            CardGroup {
+                StoryRow(headline: "European leaders meet to discuss new climate targets for 2030", meta: "Politics · 2h ago · BBC News", imageURL: URL(string: "https://picsum.photos/300"))
+                StoryRow(headline: "French parliament passes revised pension bill by narrow margin", meta: "Politics · 3h ago · Le Monde", coverage: Coverage(sideA: 2, sideB: 2))
+                StoryRow(headline: "Germany sets 2030 deadline for gas boilers", meta: "Energy · 5h ago · Der Spiegel")
+            }
+        }
+        .padding(EvenfoldTheme.screenPadding)
+    }
+    .evenfoldScreen()
+    .preferredColorScheme(.light)
+}

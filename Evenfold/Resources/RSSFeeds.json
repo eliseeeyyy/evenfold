@@ -1,0 +1,222 @@
+{
+  "countries": {
+    "gb": [
+      {"outlet": "BBC News", "url": "https://feeds.bbci.co.uk/news/uk/rss.xml", "kind": "home", "lean": "centre", "aliases": ["BBC", "The Bbc", "BBC UK"], "leanSource": "Media Bias/Fact Check (Least biased), Ad Fontes Media (Middle (-1.27))", "leanURL": "https://mediabiasfactcheck.com/bbc/"},
+      {"outlet": "BBC News", "url": "https://feeds.bbci.co.uk/news/politics/rss.xml", "kind": "home", "lean": "centre", "aliases": ["BBC", "The Bbc", "BBC UK"], "leanSource": "Media Bias/Fact Check (Least biased), Ad Fontes Media (Middle (-1.27))", "leanURL": "https://mediabiasfactcheck.com/bbc/"},
+      {"outlet": "BBC News", "url": "https://feeds.bbci.co.uk/news/rss.xml", "kind": "searchOnly", "lean": "centre", "aliases": ["BBC", "The Bbc", "BBC UK"], "leanSource": "Media Bias/Fact Check (Least biased), Ad Fontes Media (Middle (-1.27))", "leanURL": "https://mediabiasfactcheck.com/bbc/"},
+      {"outlet": "Sky News", "url": "https://feeds.skynews.com/feeds/rss/uk.xml", "kind": "home", "lean": "centre", "aliases": ["Sky"], "leanSource": "Media Bias/Fact Check (Least biased), Ad Fontes Media (Middle (-0.76))", "leanURL": "https://mediabiasfactcheck.com/sky-news/"},
+      {"outlet": "Sky News", "url": "https://feeds.skynews.com/feeds/rss/politics.xml", "kind": "home", "lean": "centre", "aliases": ["Sky"], "leanSource": "Media Bias/Fact Check (Least biased), Ad Fontes Media (Middle (-0.76))", "leanURL": "https://mediabiasfactcheck.com/sky-news/"},
+      {"outlet": "The Guardian", "url": "https://www.theguardian.com/politics/rss", "kind": "home", "lean": "centreLeft", "aliases": ["Guardian"], "leanSource": "Media Bias/Fact Check (Left-Center), Ad Fontes Media (Skews Left (-8.44))", "leanURL": "https://mediabiasfactcheck.com/the-guardian/"},
+      {"outlet": "The Guardian", "url": "https://www.theguardian.com/uk-news/rss", "kind": "home", "lean": "centreLeft", "aliases": ["Guardian"], "leanSource": "Media Bias/Fact Check (Left-Center), Ad Fontes Media (Skews Left (-8.44))", "leanURL": "https://mediabiasfactcheck.com/the-guardian/"},
+      {"outlet": "The Independent", "url": "https://www.independent.co.uk/news/uk/politics/rss", "kind": "home", "lean": "centreLeft", "aliases": ["Independent"], "leanSource": "Media Bias/Fact Check (Left-Center), Ad Fontes Media (Skews Left (-6.92))", "leanURL": "https://mediabiasfactcheck.com/the-independent/"},
+      {"outlet": "The Independent", "url": "https://www.independent.co.uk/news/uk/rss", "kind": "mixed", "lean": "centreLeft", "aliases": ["Independent"], "leanSource": "Media Bias/Fact Check (Left-Center), Ad Fontes Media (Skews Left (-6.92))", "leanURL": "https://mediabiasfactcheck.com/the-independent/"},
+      {"outlet": "i News", "url": "https://inews.co.uk/news/politics/feed", "kind": "home", "lean": "centreLeft", "aliases": ["i", "iNews", "inews.co.uk"], "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/inews/"},
+      {"outlet": "i News", "url": "https://inews.co.uk/news/feed", "kind": "mixed", "lean": "centreLeft", "aliases": ["i", "iNews", "inews.co.uk"], "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/inews/"},
+      {"outlet": "The Mirror", "url": "https://www.mirror.co.uk/news/politics/?service=rss", "kind": "home", "lean": "centreLeft", "aliases": ["Mirror", "Daily Mirror"], "leanSource": "Media Bias/Fact Check (Left-Center), Ad Fontes Media (Middle (-3.37))", "leanURL": "https://mediabiasfactcheck.com/daily-mirror/"},
+      {"outlet": "The Mirror", "url": "https://www.mirror.co.uk/news/uk-news/?service=rss", "kind": "home", "lean": "centreLeft", "aliases": ["Mirror", "Daily Mirror"], "leanSource": "Media Bias/Fact Check (Left-Center), Ad Fontes Media (Middle (-3.37))", "leanURL": "https://mediabiasfactcheck.com/daily-mirror/"},
+      {"outlet": "New Statesman", "url": "https://www.newstatesman.com/feed", "kind": "mixed", "lean": "centreLeft", "aliases": ["The New Statesman"], "leanSource": "Media Bias/Fact Check (Left-Center), Ad Fontes Media (Skews Left (-8.64))", "leanURL": "https://mediabiasfactcheck.com/new-statesman/"},
+      {"outlet": "HuffPost UK", "url": "https://www.huffingtonpost.co.uk/feeds/index.xml", "kind": "mixed", "lean": "centreLeft", "aliases": ["HuffPost", "Huffington Post"], "leanSource": "Based on US edition ratings", "leanURL": null},
+      {"outlet": "Morning Star", "url": "https://morningstaronline.co.uk/rss.xml", "kind": "home", "lean": "left", "leanSource": "Media Bias/Fact Check (Left)", "leanURL": "https://mediabiasfactcheck.com/the-morning-star/"},
+      {"outlet": "The Telegraph", "url": "https://www.telegraph.co.uk/rss.xml", "kind": "mixed", "lean": "right", "aliases": ["Telegraph", "The Daily Telegraph"], "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/daily-telegraph/"},
+      {"outlet": "Daily Mail", "url": "https://www.dailymail.co.uk/news/index.rss", "kind": "searchOnly", "lean": "right", "aliases": ["Mail Online", "MailOnline", "Daily Mail Online"], "leanSource": "Media Bias/Fact Check (Right), Ad Fontes Media (Middle (4.59))", "leanURL": "https://mediabiasfactcheck.com/daily-mail/"},
+      {"outlet": "GB News", "url": "https://www.gbnews.com/feeds/politics.rss", "kind": "home", "lean": "right", "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/gb-news-uk-bias/"},
+      {"outlet": "GB News", "url": "https://www.gbnews.com/feeds/news.rss", "kind": "mixed", "lean": "right", "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/gb-news-uk-bias/"},
+      {"outlet": "Daily Express", "url": "https://www.express.co.uk/posts/rss/139/politics", "kind": "home", "lean": "right", "aliases": ["Express", "Express.co.uk"], "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/daily-express/"},
+      {"outlet": "The Sun", "url": "https://www.thesun.co.uk/news/politics/feed/", "kind": "home", "lean": "right", "aliases": ["Sun", "thesun.co.uk"], "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/the-sun/"},
+      {"outlet": "Evening Standard", "url": "https://www.standard.co.uk/news/politics/rss", "kind": "home", "lean": "centreRight", "aliases": ["Standard", "The Standard"], "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/london-evening-standard/"},
+      {"outlet": "Evening Standard", "url": "https://www.standard.co.uk/news/uk/rss", "kind": "home", "lean": "centreRight", "aliases": ["Standard", "The Standard"], "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/london-evening-standard/"},
+      {"outlet": "Channel 4 News", "url": "https://www.channel4.com/news/politics/feed", "kind": "home", "lean": "centreLeft", "aliases": ["Channel 4"], "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/channel-4-news-uk/"},
+      {"outlet": "PoliticsHome", "url": "https://www.politicshome.com/news/rss", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/politicshome-bias/"},
+      {"outlet": "Financial Times", "url": "https://www.ft.com/world/uk?format=rss", "kind": "searchOnly", "lean": "centre", "aliases": ["FT"], "leanSource": "Media Bias/Fact Check (Least biased), Ad Fontes Media (Middle (-5.18))", "leanURL": "https://mediabiasfactcheck.com/financial-times/"}
+    ],
+    "ie": [
+      {"outlet": "RTÉ", "url": "https://www.rte.ie/feeds/rss/?index=/news/", "kind": "mixed", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/rte-radio-television-ireland/"},
+      {"outlet": "The Irish Times", "url": "https://www.irishtimes.com/arc/outboundfeeds/feed-irish-news/?outputType=xml", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-irish-times/"},
+      {"outlet": "Irish Independent", "url": "https://www.independent.ie/irish-news/rss", "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/irish-independent/"},
+      {"outlet": "TheJournal.ie", "url": "https://www.thejournal.ie/feed/", "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/thejournal-ie/"},
+      {"outlet": "Irish Examiner", "url": "https://www.irishexaminer.com/feed/35-top_news.xml", "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-irish-examiner/"},
+      {"outlet": "Irish Mirror", "url": "https://www.irishmirror.ie/news/irish-news/?service=rss", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/irish-daily-mirror-bias/"},
+      {"outlet": "Gript", "url": "https://gript.ie/feed/", "kind": "home", "lean": "right", "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/gript-ie-bias/"}
+    ],
+    "de": [
+      {"outlet": "DW", "url": "https://rss.dw.com/rdf/rss-en-ger", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/dw-news/"},
+      {"outlet": "DW", "url": "https://rss.dw.com/rdf/rss-en-all", "kind": "searchOnly", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/dw-news/"},
+      {"outlet": "The Local Germany", "url": "https://feeds.thelocal.com/rss/de", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-germany-bias/"},
+      {"outlet": "Berlin Spectator", "url": "https://berlinspectator.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Spiegel International", "url": "https://www.spiegel.de/international/index.rss", "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/spiegel-online/"}
+    ],
+    "fr": [
+      {"outlet": "France 24", "url": "https://www.france24.com/en/rss", "kind": "mixed", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/france24/"},
+      {"outlet": "Le Monde in English", "url": "https://www.lemonde.fr/en/france/rss_full.xml", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/le-monde-bias/"},
+      {"outlet": "Le Monde in English", "url": "https://www.lemonde.fr/en/rss/une.xml", "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/le-monde-bias/"},
+      {"outlet": "RFI", "url": "https://www.rfi.fr/en/france/rss", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/rfi-radio-france-internationale/"},
+      {"outlet": "The Local France", "url": "https://feeds.thelocal.com/rss/fr", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-france-bias/"}
+    ],
+    "it": [
+      {"outlet": "ANSA English", "url": "https://www.ansa.it/english/news/english_nr_rss.xml", "kind": "mixed", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/agenzia-nazionale-stampa-associata-ansa/"},
+      {"outlet": "The Local Italy", "url": "https://feeds.thelocal.com/rss/it", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-italy-bias/"}
+    ],
+    "es": [
+      {"outlet": "El País in English", "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/english.elpais.com/portada", "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/el-pais/"},
+      {"outlet": "The Local Spain", "url": "https://feeds.thelocal.com/rss/es", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-spain-bias-and-credibility/"},
+      {"outlet": "Sur in English", "url": "https://www.surinenglish.com/rss/2.0/portada", "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/sur-in-english-bias-and-credibility/"},
+      {"outlet": "The Olive Press", "url": "https://www.theolivepress.es/feed/", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-olive-press-bias-and-credibility/"},
+      {"outlet": "Euro Weekly News", "url": "https://euroweeklynews.com/feed/", "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/euro-weekly-news-bias/"}
+    ],
+    "pl": [
+      {"outlet": "Notes from Poland", "url": "https://notesfrompoland.com/feed/", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/notes-from-poland-bias-and-credibility/"},
+      {"outlet": "Warsaw Business Journal", "url": "https://wbj.pl/feed.xml", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Poland Insight", "url": "https://polandinsight.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "nl": [
+      {"outlet": "DutchNews.nl", "url": "https://www.dutchnews.nl/feed/", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/dutch-news-bias-and-credibility/"},
+      {"outlet": "NL Times", "url": "https://nltimes.nl/rss", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/nl-times-bias-and-credibility/"}
+    ],
+    "se": [
+      {"outlet": "The Local Sweden", "url": "https://feeds.thelocal.com/rss/se", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-sweden-bias/"},
+      {"outlet": "Radio Sweden", "url": "https://api.sr.se/api/rss/program/2054", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/sveriges-radio-bias-and-credibility/"}
+    ],
+    "dk": [
+      {"outlet": "The Local Denmark", "url": "https://feeds.thelocal.com/rss/dk", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-denmark-bias/"},
+      {"outlet": "The Copenhagen Post", "url": "https://cphpost.dk/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "at": [
+      {"outlet": "The Local Austria", "url": "https://feeds.thelocal.com/rss/at", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-austria-bias/"}
+    ],
+    "ch": [
+      {"outlet": "The Local Switzerland", "url": "https://feeds.thelocal.com/rss/ch", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-switzerland-bias/"},
+      {"outlet": "Swissinfo", "url": "https://www.swissinfo.ch/service/eng/rssxml/latest-news/rss", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/swi-swissinfo-ch/"},
+      {"outlet": "Le News", "url": "https://lenews.ch/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "pt": [
+      {"outlet": "Portugal Resident", "url": "https://www.portugalresident.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "The Portugal News", "url": "https://www.theportugalnews.com/rss", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "hu": [
+      {"outlet": "Hungary Today", "url": "https://hungarytoday.hu/feed/", "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/hungary-today-bias-and-credibility/"},
+      {"outlet": "Daily News Hungary", "url": "https://dailynewshungary.com/feed/", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/daily-news-hungary-bias-and-credibility/"},
+      {"outlet": "Hungarian Conservative", "url": "https://www.hungarianconservative.com/feed/", "kind": "home", "lean": "right", "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/hungarian-conservative-bias-and-credibility/"},
+      {"outlet": "Budapest Times", "url": "https://www.budapesttimes.hu/feed/", "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/budapest-times-bias-and-credibility/"},
+      {"outlet": "Telex English", "url": "https://telex.hu/rss/english", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/telex-hu-bias-and-credibility/"},
+      {"outlet": "Budapest Business Journal", "url": "https://bbj.hu/rss", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "cz": [
+      {"outlet": "Expats.cz", "url": "https://www.expats.cz/feed", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Prague Morning", "url": "https://praguemorning.cz/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Brno Daily", "url": "https://brnodaily.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "fi": [
+      {"outlet": "Yle News", "url": "https://feeds.yle.fi/uutiset/v1/recent.rss?publisherIds=YLE_NEWS", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/yle-news-yle-fi/"},
+      {"outlet": "Helsinki Times", "url": "https://www.helsinkitimes.fi/?format=feed&type=rss", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/helsinki-times/"}
+    ],
+    "ua": [
+      {"outlet": "The Kyiv Independent", "url": "https://kyivindependent.com/news-archive/rss/", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/kyiv-independent-bias/"},
+      {"outlet": "Ukrainska Pravda", "url": "https://www.pravda.com.ua/eng/rss/", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/ukrayinska-pravda-the-ukrainian-truth/"},
+      {"outlet": "Kyiv Post", "url": "https://www.kyivpost.com/feed", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/kyiv-post/"},
+      {"outlet": "Ukrinform", "url": "https://www.ukrinform.net/rss/block-lastnews", "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/ukrinform-bias/"},
+      {"outlet": "Euromaidan Press", "url": "https://euromaidanpress.com/feed/", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/euromaidan-press/"}
+    ],
+    "be": [
+      {"outlet": "VRT NWS", "url": "https://www.vrt.be/vrtnws/en.rss.articles.xml", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/vrt-bias-and-credibility/"}
+    ],
+    "no": [
+      {"outlet": "The Local Norway", "url": "https://feeds.thelocal.com/rss/no", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-norway/"}
+    ],
+    "gr": [
+      {"outlet": "Tovima", "url": "https://www.tovima.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Greek City Times", "url": "https://greekcitytimes.com/feed/", "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/greek-city-times-bias-and-credibility/"},
+      {"outlet": "Keep Talking Greece", "url": "https://www.keeptalkinggreece.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Greek Reporter", "url": "https://greekreporter.com/feed/", "kind": "mixed", "lean": "right", "leanSource": "Media Bias/Fact Check (Right)", "leanURL": "https://mediabiasfactcheck.com/greek-reporter-bias/"}
+    ],
+    "hr": [
+      {"outlet": "Croatia Week", "url": "https://www.croatiaweek.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Total Croatia News", "url": "https://total-croatia-news.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "sk": [
+      {"outlet": "The Slovak Spectator", "url": "https://spectator.sme.sk/rss", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/slovak-spectator-bias-and-credibility/"},
+      {"outlet": "Newsnow (TASR)", "url": "https://newsnow.tasr.sk/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "si": [
+      {"outlet": "Slovenia Times", "url": "https://sloveniatimes.com/feed", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "lv": [
+      {"outlet": "LSM English", "url": "https://eng.lsm.lv/rss/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "The Baltic Times", "url": "https://www.baltictimes.com/rss/", "kind": "mixed", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "ee": [
+      {"outlet": "ERR News", "url": "https://news.err.ee/rss", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/err-news-estonia-public-broadcasting/"},
+      {"outlet": "Estonian World", "url": "https://estonianworld.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "lt": [
+      {"outlet": "LRT English", "url": "https://www.lrt.lt/en/news-in-english?rss", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/lithuanian-national-radio-and-television-lrt-bias/"}
+    ],
+    "lu": [
+      {"outlet": "Luxembourg Times", "url": "https://www.luxtimes.lu/rss/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "mt": [
+      {"outlet": "Times of Malta", "url": "https://timesofmalta.com/rss/latest", "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/times-of-malta-bias/"},
+      {"outlet": "Malta Today", "url": "https://www.maltatoday.com.mt/rss/news/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Newsbook", "url": "https://newsbook.com.mt/en/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "cy": [
+      {"outlet": "Cyprus Mail", "url": "https://cyprus-mail.com/feed/", "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/cyprus-mail-bias-and-credibility/"}
+    ],
+    "rs": [
+      {"outlet": "Serbian Monitor", "url": "https://www.serbianmonitor.com/en/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Balkan Insight", "url": "https://balkaninsight.com/category/serbia/feed/", "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/balkan-insight/"}
+    ],
+    "is": [
+      {"outlet": "RÚV English", "url": "https://www.ruv.is/rss/english", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
+      {"outlet": "Iceland Review", "url": "https://www.icelandreview.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "al": [
+      {"outlet": "Euronews Albania", "url": "https://euronews.al/en/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ],
+    "ba": [
+      {"outlet": "Sarajevo Times", "url": "https://sarajevotimes.com/feed/", "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null}
+    ]
+  },
+  "europeWide": [
+    {"outlet": "Euronews", "url": "https://www.euronews.com/rss", "kind": "searchOnly", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/euronews/"},
+    {"outlet": "Politico Europe", "url": "https://www.politico.eu/feed/", "kind": "searchOnly", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/politico-europe-bias/"},
+    {"outlet": "Euractiv", "url": "https://www.euractiv.com/feed/", "kind": "searchOnly", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/euractiv/"},
+    {"outlet": "Balkan Insight", "url": "https://balkaninsight.com/feed/", "kind": "searchOnly", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/balkan-insight/"},
+    {"outlet": "bne IntelliNews", "url": "https://www.intellinews.com/feed/", "kind": "searchOnly", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/bne-intellinews-bias-and-credibility/"}
+  ],
+  "countryWords": {
+    "gb": ["United Kingdom", "Britain", "British", "UK", "London", "Starmer"],
+    "ie": ["Ireland", "Irish", "Dublin"],
+    "de": ["Germany", "German", "Berlin", "Merz", "Bundestag"],
+    "fr": ["France", "French", "Paris", "Macron"],
+    "it": ["Italy", "Italian", "Rome", "Meloni"],
+    "es": ["Spain", "Spanish", "Madrid", "Sánchez", "Catalonia"],
+    "pl": ["Poland", "Polish", "Warsaw", "Tusk"],
+    "nl": ["Netherlands", "Dutch", "Amsterdam", "The Hague"],
+    "se": ["Sweden", "Swedish", "Stockholm"],
+    "dk": ["Denmark", "Danish", "Copenhagen", "Greenland"],
+    "at": ["Austria", "Austrian", "Vienna"],
+    "ch": ["Switzerland", "Swiss", "Bern", "Geneva", "Zurich"],
+    "pt": ["Portugal", "Portuguese", "Lisbon"],
+    "hu": ["Hungary", "Hungarian", "Budapest", "Orbán"],
+    "cz": ["Czechia", "Czech", "Prague"],
+    "fi": ["Finland", "Finnish", "Helsinki"],
+    "ua": ["Ukraine", "Ukrainian", "Kyiv", "Zelensky"],
+    "be": ["Belgium", "Belgian", "Flanders", "Wallonia"],
+    "no": ["Norway", "Norwegian", "Oslo"],
+    "gr": ["Greece", "Greek", "Athens"],
+    "bg": ["Bulgaria", "Bulgarian", "Sofia"],
+    "hr": ["Croatia", "Croatian", "Zagreb"],
+    "sk": ["Slovakia", "Slovak", "Bratislava", "Fico"],
+    "si": ["Slovenia", "Slovenian", "Ljubljana"],
+    "lv": ["Latvia", "Latvian", "Riga"],
+    "ee": ["Estonia", "Estonian", "Tallinn"],
+    "lt": ["Lithuania", "Lithuanian", "Vilnius"],
+    "lu": ["Luxembourg"],
+    "mt": ["Malta", "Maltese", "Valletta"],
+    "cy": ["Cyprus", "Cypriot", "Nicosia"],
+    "rs": ["Serbia", "Serbian", "Belgrade", "Vučić"],
+    "is": ["Iceland", "Icelandic", "Reykjavik"],
+    "al": ["Albania", "Albanian", "Tirana"],
+    "ba": ["Bosnia", "Bosnian", "Sarajevo"]
+  }
+}

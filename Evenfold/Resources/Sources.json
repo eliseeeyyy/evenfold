@@ -1,0 +1,134 @@
+[
+  {
+    "name": "BBC News",
+    "aliases": ["BBC", "BBC UK"],
+    "country": "gb",
+    "website": "https://www.bbc.co.uk/news",
+    "owner": "British Broadcasting Corporation (public broadcaster)",
+    "founded": 1922,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "The Guardian",
+    "aliases": ["Guardian", "theguardian.com"],
+    "country": "gb",
+    "website": "https://www.theguardian.com",
+    "owner": "Guardian Media Group (owned by the Scott Trust)",
+    "founded": 1821,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "Sky News",
+    "aliases": ["Sky"],
+    "country": "gb",
+    "website": "https://news.sky.com",
+    "owner": "Sky Group (Comcast)",
+    "founded": 1989,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "The Independent",
+    "aliases": ["Independent", "Independent UK"],
+    "country": "gb",
+    "website": "https://www.independent.co.uk",
+    "owner": "Independent Digital News & Media",
+    "founded": 1986,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "Daily Mail",
+    "aliases": ["Mail Online", "MailOnline", "Dailymail"],
+    "country": "gb",
+    "website": "https://www.dailymail.co.uk",
+    "owner": "DMG Media",
+    "founded": 1896,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "The Telegraph",
+    "aliases": ["Telegraph", "The Daily Telegraph"],
+    "country": "gb",
+    "website": "https://www.telegraph.co.uk",
+    "owner": "Telegraph Media Group",
+    "founded": 1855,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "The Sun",
+    "aliases": ["Sun", "The Sun UK"],
+    "country": "gb",
+    "website": "https://www.thesun.co.uk",
+    "owner": "News UK (News Corp)",
+    "founded": 1964,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "Birmingham Live",
+    "aliases": ["Birmingham Mail"],
+    "country": "gb",
+    "website": "https://www.birminghammail.co.uk",
+    "owner": "Reach plc",
+    "founded": null,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "RTÉ",
+    "aliases": ["RTE", "RTÉ News", "RTE News"],
+    "country": "ie",
+    "website": "https://www.rte.ie/news",
+    "owner": "Raidió Teilifís Éireann (public broadcaster)",
+    "founded": null,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "BuzzFeed",
+    "aliases": ["Buzzfeed", "BuzzFeed UK"],
+    "country": "us",
+    "website": "https://www.buzzfeed.com",
+    "owner": "BuzzFeed, Inc.",
+    "founded": 2006,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "ESPN",
+    "aliases": ["Entertainment And Sports Programming Network"],
+    "country": "us",
+    "website": "https://www.espn.com",
+    "owner": "The Walt Disney Company and Hearst",
+    "founded": 1979,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  },
+  {
+    "name": "Investing.com",
+    "aliases": ["Investing Uk", "Investing.com UK"],
+    "country": null,
+    "website": "https://www.investing.com",
+    "owner": null,
+    "founded": null,
+    "lean": "unknown",
+    "leanSource": "",
+    "leanURL": null
+  }
+]
