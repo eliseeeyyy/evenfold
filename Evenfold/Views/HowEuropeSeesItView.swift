@@ -5,9 +5,6 @@ import SwiftUI
 struct HowEuropeSeesItView: View {
     let story: FoldStory
     @State var model = HowEuropeViewModel()
-
-    /// The article open in Safari, if any.
-    @State private var openArticle: CoverageArticle?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -44,10 +41,6 @@ struct HowEuropeSeesItView: View {
             // Each new country card fades in.
             .animation(EvenfoldTheme.Motion.standard, value: model.countries)
             .animation(EvenfoldTheme.Motion.standard, value: model.phase)
-            .fullScreenCover(item: $openArticle) { article in
-                SafariView(url: article.url)
-                    .ignoresSafeArea()
-            }
             .task {
                 await model.load(for: story)
             }
@@ -128,9 +121,7 @@ struct HowEuropeSeesItView: View {
 
         // The cards that are ready, most articles first.
         ForEach(model.countries) { country in
-            CountryCard(country: country) { article in
-                openArticle = article
-            }
+            CountryCard(country: country)
             .transition(.opacity)
         }
 
@@ -218,11 +209,9 @@ private struct ComparisonCard: View {
 }
 
 /// One country: its name in bold, the outlets, what they focus on, how they frame it,
-/// any local angle, and a "Read" link per article.
+/// any local angle, and that country's articles (in `SourcesSection`).
 private struct CountryCard: View {
     let country: CountryCoverage
-    /// Opens an article in Safari.
-    let onRead: (CoverageArticle) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
@@ -274,32 +263,12 @@ private struct CountryCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // One "Read" link per article.
-            VStack(spacing: 0) {
-                ForEach(country.articles) { article in
-                    Button {
-                        onRead(article)
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: EvenfoldTheme.gapMedium) {
-                            Text(article.title)
-                                .font(EvenfoldTheme.Fonts.meta)
-                                .foregroundStyle(EvenfoldTheme.textSecondary)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
-                            Label("Read", systemImage: "arrow.up.right")
-                                .labelStyle(.titleAndIcon)
-                                .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
-                                .foregroundStyle(EvenfoldTheme.textPrimary)
-                                .fixedSize()
-                        }
-                        .padding(.vertical, EvenfoldTheme.gapSmall)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Read \(article.title), \(article.outlet)")
-                }
-            }
+            // This country's articles, in the same Sources list every Fold uses.
+            SourcesSection(
+                sources: country.articles.map { Source(name: $0.outlet, url: $0.url, title: $0.title) },
+                title: nil,
+                background: EvenfoldTheme.cardInner
+            )
             .padding(.top, EvenfoldTheme.gapTiny)
         }
         .evenfoldCard()

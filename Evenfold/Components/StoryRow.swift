@@ -84,6 +84,8 @@ struct StoryRow: View {
 struct CardGroup<Content: View>: View {
     /// How round the corners are (the usual card corner unless asked otherwise).
     var cornerRadius: CGFloat = EvenfoldTheme.cornerCard
+    /// The rows' colour (the card colour unless asked otherwise, e.g. inside another card).
+    var background: Color = EvenfoldTheme.card
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -101,7 +103,7 @@ struct CardGroup<Content: View>: View {
                 }
             }
         }
-        .background(EvenfoldTheme.card, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .background(background, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }

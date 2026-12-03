@@ -27,12 +27,6 @@ struct FoldBody<Accessory: View>: View {
 
     /// Where the slidable fold rests: leaning into Side A, Side B, or showing both.
     @State private var foldPosition: FoldPosition = .both
-    /// The source chosen with "About this outlet". Setting it opens the source info sheet.
-    @State private var infoSource: Source?
-    /// The article the person tapped in Sources. Setting it opens it in Safari.
-    @State private var openArticle: Source?
-    /// True while the Sources sheet (from the small "4 sources →" link) is open.
-    @State private var showsSources = false
     /// Text size, font and spacing from the "Aa" sheet, applied to the facts.
     private var reading = ReadingSettings()
     /// True while "How Europe sees it" is open.
@@ -80,10 +74,19 @@ struct FoldBody<Accessory: View>: View {
                     FoldSlider(sideA: story.leftSide, sideB: story.rightSide, position: $foldPosition, terms: story.hardTerms)
                     leanDetails
                 }
+
+                sourcesSection
             } else {
                 // No outlets from both the left and the right side: no made-up Side A and Side B,
-                // just how each outlet covered it.
-                outletsSection
+                // just a note and how each outlet covered it (in Sources).
+                VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
+                    Text("Not enough coverage from different sides yet.")
+                        .font(EvenfoldTheme.Fonts.note)
+                        .foregroundStyle(EvenfoldTheme.textTertiary)
+                        .padding(.horizontal, EvenfoldTheme.cardPadding)
+
+                    sourcesSection
+                }
             }
 
             accessory
@@ -99,32 +102,11 @@ struct FoldBody<Accessory: View>: View {
             if !story.isFromUserText {
                 yourTakeSection
             }
-
-            // A small link to the articles, kept out of the way at the bottom.
-            // (Without both sides, the outlets are already listed above.)
-            if story.hasBothSides && !story.sources.isEmpty {
-                sourcesLink
-            }
         }
         // Remember that this Fold was read, and which side it was leaned into.
         // (Not for Folds made from the person's own text: those are only stored if they tap Save.)
         .onChange(of: foldPosition, initial: true) {
             markViewed()
-        }
-        // "About this outlet" shows facts about the outlet.
-        .sheet(item: $infoSource) { source in
-            SourceInfoSheet(source: source)
-                .evenfoldSheet()
-        }
-        // "4 sources →" lists every article, with each outlet's lean and headline.
-        .sheet(isPresented: $showsSources) {
-            SourcesSheet(sources: story.sources)
-                .evenfoldSheet()
-        }
-        // Tapping a source opens its article in Safari (in Reader mode when possible).
-        .fullScreenCover(item: $openArticle) { source in
-            SafariView(url: source.url)
-                .ignoresSafeArea()
         }
     }
 
@@ -296,79 +278,19 @@ struct FoldBody<Accessory: View>: View {
 
     // MARK: - Sources
 
-    /// "4 sources →": a quiet link that opens the Sources sheet.
-    private var sourcesLink: some View {
-        Button {
-            showsSources = true
-        } label: {
-            Text(verbatim: String(AttributedString(localized: "^[\(story.sources.count) source](inflect: true)").characters) + " →")
-                .font(EvenfoldTheme.Fonts.meta)
-                .foregroundStyle(EvenfoldTheme.textSecondary)
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, EvenfoldTheme.cardPadding)
-        .accessibilityHint("Lists the articles this Fold was made from")
-    }
-
-    /// When the story isn't covered from both sides: one line per outlet with its headline
-    /// (how that outlet covered it), and a small note saying why there's no Side A / Side B.
-    private var outletsSection: some View {
-        // One line per outlet, even if it has two articles about the story.
-        var seenOutlets = Set<String>()
-        let oneEach = story.sources.filter { seenOutlets.insert($0.name).inserted }
-
-        return VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
-            GroupLabel("How outlets covered it")
-
-            CardGroup {
-                ForEach(oneEach) { source in
-                    sourceRow(source)
-                }
-            }
-
-            Text("Not enough coverage from different sides yet.")
-                .font(EvenfoldTheme.Fonts.note)
-                .foregroundStyle(EvenfoldTheme.textTertiary)
-                .padding(.horizontal, EvenfoldTheme.cardPadding)
-        }
-    }
-
-    /// One outlet's article: its name, the article's headline and an arrow.
-    /// Tapping opens the article in Safari; press and hold for facts about the outlet.
-    private func sourceRow(_ source: Source) -> some View {
-        Button {
-            openArticle = source
-        } label: {
-            HStack(spacing: EvenfoldTheme.gapMedium) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: EvenfoldTheme.gapSmall) {
-                        Text(source.name)
-                            .font(EvenfoldTheme.Fonts.rowTitle)
-                            .foregroundStyle(EvenfoldTheme.textPrimary)
-                        // ● left, ◐ centre, ○ right; only if the outlet has an independent rating.
-                        LeanSideDot(sourceName: source.name)
-                    }
-                    // The article's headline, or its website when the headline isn't known.
-                    Text(source.title ?? source.url.host()?.replacing("www.", with: "") ?? "")
-                        .font(.subheadline)
-                        .foregroundStyle(EvenfoldTheme.textSecondary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up.right")
-                    .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
-                    .foregroundStyle(EvenfoldTheme.textTertiary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, EvenfoldTheme.cardPadding)
-            .padding(.vertical, 14)
-        }
-        .buttonStyle(.evenfoldRow)
-        .accessibilityHint("Opens the article")
-        .contextMenu {
-            Button("About \(source.name)", systemImage: "info.circle") {
-                infoSource = source
+    /// The articles this Fold was made from (see `SourcesSection`).
+    /// A Fold of the person's own text with no matching coverage says so instead.
+    @ViewBuilder
+    private var sourcesSection: some View {
+        if !story.sources.isEmpty {
+            SourcesSection(sources: story.sources)
+        } else if story.isFromUserText {
+            VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
+                GroupLabel("Sources")
+                Text("From your text — no news sources found")
+                    .font(EvenfoldTheme.Fonts.meta)
+                    .foregroundStyle(EvenfoldTheme.textSecondary)
+                    .padding(.horizontal, EvenfoldTheme.cardPadding)
             }
         }
     }
@@ -419,12 +341,54 @@ extension FoldBody where Accessory == EmptyView {
     }
 }
 
-#Preview("FoldBody") {
+/// A preview of one kind of Fold, with temporary storage so nothing is saved.
+@MainActor private func foldBodyPreview(_ story: FoldStory) -> some View {
     ScrollView {
-        FoldBody(story: FoldStory.samples[0])
+        FoldBody(story: story)
             .padding(EvenfoldTheme.screenPadding)
     }
     .evenfoldScreen()
-    // Temporary storage just for the preview, so nothing is saved.
     .modelContainer(for: [FoldReading.self, SavedFold.self, Bookmark.self], inMemory: true)
+}
+
+/// The sample story with outlets from both sides (left, centre and right).
+@MainActor private func bothSidesSample() -> FoldStory {
+    var story = FoldStory.samples[0]
+    story.sources = [
+        Source(name: "Daily Mail", url: URL(string: "https://www.dailymail.co.uk/a")!, title: "Families face £3,000 bill as boiler ban looms"),
+        Source(name: "The Guardian", url: URL(string: "https://www.theguardian.com/b")!, title: "Heat pump plan is a long-overdue step towards net zero"),
+        Source(name: "BBC News", url: URL(string: "https://www.bbc.co.uk/news/c")!, title: "Gas boilers to be phased out in public buildings by 2030"),
+    ]
+    return story
+}
+
+#Preview("Fold · both sides") {
+    foldBodyPreview(bothSidesSample())
+}
+
+#Preview("Fold · not both sides") {
+    foldBodyPreview(FoldStory.samples[0])
+}
+
+/// The sample story covered by only one outlet.
+@MainActor private func oneOutletSample() -> FoldStory {
+    var story = FoldStory.samples[0]
+    story.sources = [story.sources[0]]
+    return story
+}
+
+/// A "Fold anything" Fold of the person's own text, with no matching news found.
+@MainActor private func yourTextSample() -> FoldStory {
+    var story = FoldStory.samples[0]
+    story.sources = []
+    story.isFromUserText = true
+    return story
+}
+
+#Preview("Fold · one outlet") {
+    foldBodyPreview(oneOutletSample())
+}
+
+#Preview("Fold anything · no sources found") {
+    foldBodyPreview(yourTextSample())
 }
