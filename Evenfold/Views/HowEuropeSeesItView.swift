@@ -1,33 +1,44 @@
 import SwiftUI
 
-/// "How Europe sees it": an "Across Europe" comparison, then one card per country showing
-/// how its English-language outlets frame the story, plus a strip of which countries covered it.
+/// "How Europe sees it" (Evenfold+): how English-language outlets across Europe cover a story.
+/// Top to bottom:
+/// 1. the summary: "What Europe agrees on" and "Where countries differ" (streamed in),
+/// 2. the overview strip of countries (tap a white one to jump to its card) and "First reported by…",
+/// 3. one card per country, grouped by region, filled in as soon as each one is ready.
+/// The toolbar's Share button makes an image of the result.
 struct HowEuropeSeesItView: View {
     let story: FoldStory
     @State var model = HowEuropeViewModel()
+
+    /// The picture for the Share button, made once everything is ready.
+    @State private var shareImage: Image?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: EvenfoldTheme.gapLarge) {
-                    Text(story.headline)
-                        .font(EvenfoldTheme.Fonts.body)
-                        .foregroundStyle(EvenfoldTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: EvenfoldTheme.gapLarge) {
+                        Text(story.headline)
+                            .font(EvenfoldTheme.Fonts.body)
+                            .foregroundStyle(EvenfoldTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                    coverageStrip
+                        widerTopicNote
+                        summarySection
+                        overview(proxy: proxy)
+                        unavailableNote
+                        countrySections
 
-                    content
-
-                    Text("Summarised on-device · Based on English-language outlets in each country")
-                        .font(EvenfoldTheme.Fonts.meta)
-                        .foregroundStyle(EvenfoldTheme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .multilineTextAlignment(.center)
+                        Text("Summarised on-device · Based on English-language outlets in each country")
+                            .font(EvenfoldTheme.Fonts.meta)
+                            .foregroundStyle(EvenfoldTheme.textTertiary)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, EvenfoldTheme.screenPadding)
+                    .padding(.bottom, EvenfoldTheme.gapHuge)
                 }
-                .padding(.horizontal, EvenfoldTheme.screenPadding)
-                .padding(.bottom, EvenfoldTheme.gapHuge)
             }
             .evenfoldScreen()
             .navigationTitle("How Europe Sees It")
@@ -37,51 +48,41 @@ struct HowEuropeSeesItView: View {
                         dismiss()
                     }
                 }
+                if let shareImage {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ShareLink(item: shareImage, preview: SharePreview("How Europe sees it", image: shareImage))
+                    }
+                }
             }
-            // Each new country card fades in.
+            // Each country card fades in as it's filled in.
             .animation(EvenfoldTheme.Motion.standard, value: model.countries)
             .animation(EvenfoldTheme.Motion.standard, value: model.phase)
+            .animation(EvenfoldTheme.Motion.standard, value: model.summary)
             .task {
                 await model.load(for: story)
             }
-        }
-    }
-
-    // MARK: - Coverage strip
-
-    /// Every country Evenfold checks, as small capsules (DE, FR, PL…).
-    /// White for countries that covered the story, grey for the rest.
-    private var coverageStrip: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 6)], alignment: .leading, spacing: 6) {
-            ForEach(EuropeSourceDirectory.countryCodes, id: \.self) { code in
-                let isCovered = model.coveredCountryCodes.contains(code)
-                Text(code.uppercased())
-                    .font(EvenfoldTheme.Fonts.note.weight(.semibold))
-                    .monospaced()
-                    .foregroundStyle(isCovered ? EvenfoldTheme.buttonPrimaryText : EvenfoldTheme.textTertiary)
-                    .frame(minWidth: 40, minHeight: 24)
-                    .background(isCovered ? EvenfoldTheme.buttonPrimary : EvenfoldTheme.cardInner, in: .capsule)
+            // Once everything is ready, make the picture for Share.
+            .task(id: model.phase) {
+                if model.phase == .done && !model.countries.isEmpty {
+                    shareImage = makeShareImage()
+                }
             }
         }
-        // VoiceOver reads one sentence instead of every capsule.
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(stripDescription)
     }
 
-    /// e.g. "Coverage from Germany, Ireland and Spain".
-    private var stripDescription: String {
-        let names = EuropeSourceDirectory.countryCodes
-            .filter { model.coveredCountryCodes.contains($0) }
-            .map { Country.with(code: $0).name }
-        guard !names.isEmpty else { return String(localized: "No coverage found yet") }
-        return String(localized: "Coverage from \(names.formatted(.list(type: .and)))")
+    /// True while the search or the analysis is still running.
+    private var isLoading: Bool {
+        switch model.phase {
+        case .idle, .searching, .searchingTopic, .summarising, .analysing: true
+        case .done, .notEnoughCoverage: false
+        }
     }
 
-    // MARK: - Cards
+    // MARK: - Wider topic
 
+    /// When no other country covered the story itself, says the cards are about its wider topic.
     @ViewBuilder
-    private var content: some View {
-        // Not covered elsewhere: say clearly that the cards are about the wider topic.
+    private var widerTopicNote: some View {
         if let topic = model.widerTopic {
             VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
                 Label("Not covered outside \(story.country.name) yet", systemImage: "info.circle")
@@ -98,64 +99,152 @@ struct HowEuropeSeesItView: View {
             .evenfoldCard()
             .transition(.opacity)
         }
+    }
 
-        // What every country shares, and where they differ (written last, shown first).
-        if let comparison = model.comparison {
-            ComparisonCard(comparison: comparison)
-                .transition(.opacity)
-        }
+    // MARK: - 1. Summary
 
-        // Apple Intelligence isn't available (or couldn't analyse this story): say so,
-        // and show what each country's outlets say in their own words instead.
-        if (!model.isAnalysed || model.someAnalysisFailed), !model.countries.isEmpty {
-            Label(
-                model.isAnalysed
-                    ? "Apple Intelligence couldn't analyse some of this coverage, so those countries show what their outlets say in their own words."
-                    : "Apple Intelligence isn't available, so each country shows what its outlets say in their own words.",
-                systemImage: "info.circle"
+    /// "What Europe agrees on" and "Where countries differ", or a shimmering placeholder while it's written.
+    @ViewBuilder
+    private var summarySection: some View {
+        if let summary = model.summary, !summary.agreedFacts.isEmpty {
+            SummaryCard(
+                summary: summary,
+                // Comparing countries only makes sense with 3 or more of them.
+                showsDifferences: model.coveredCountryCodes.count >= 3
             )
+            .transition(.opacity)
+        } else if model.isAnalysed && isLoading && model.phase != .analysing {
+            PlaceholderCard(lines: 4)
+                .accessibilityLabel("Writing the summary")
+        }
+    }
+
+    // MARK: - 2. Overview strip and First reported
+
+    @ViewBuilder
+    private func overview(proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
+            Text(coverageLine)
+                .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
+                .foregroundStyle(EvenfoldTheme.textSecondary)
+                .contentTransition(.opacity)
+
+            countryStrip(proxy: proxy)
+
+            // e.g. "First reported by DW, Germany · 3h ago"
+            if let first = model.firstReport, let date = first.article.publishedAt {
+                Text("First reported by \(first.article.outlet), \(Country.with(code: first.countryCode).name) · \(date.timeAgo)")
+                    .font(EvenfoldTheme.Fonts.note)
+                    .foregroundStyle(EvenfoldTheme.textTertiary)
+                    .padding(.top, EvenfoldTheme.gapTiny)
+            }
+        }
+    }
+
+    /// e.g. "Covered in 6 of 14 countries", or "Searching outlets across Europe…" while searching.
+    private var coverageLine: String {
+        switch model.phase {
+        case .idle, .searching:
+            return String(localized: "Searching outlets across Europe…")
+        case .searchingTopic:
+            return String(localized: "Not covered elsewhere yet. Looking at the wider topic…")
+        default:
+            let total = EuropeSourceDirectory.countryCodes.count
+            return String(localized: "Covered in \(model.coveredCountryCodes.count) of \(total) countries")
+        }
+    }
+
+    /// Every country Evenfold checks, as small capsules (GB, DE, FR…). White for countries
+    /// with coverage (tap one to jump to its card), a grey outline for the rest.
+    private func countryStrip(proxy: ScrollViewProxy) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 6)], alignment: .leading, spacing: 6) {
+            ForEach(EuropeSourceDirectory.countryCodes, id: \.self) { code in
+                if model.coveredCountryCodes.contains(code) {
+                    Button {
+                        withAnimation(EvenfoldTheme.Motion.standard) {
+                            proxy.scrollTo(code, anchor: .top)
+                        }
+                    } label: {
+                        countryCapsule(code, isCovered: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Country.with(code: code).name)
+                    .accessibilityHint("Shows how its outlets cover the story")
+                } else {
+                    countryCapsule(code, isCovered: false)
+                        .accessibilityLabel("\(Country.with(code: code).name), no coverage")
+                }
+            }
+        }
+    }
+
+    private func countryCapsule(_ code: String, isCovered: Bool) -> some View {
+        Text(code.uppercased())
+            .font(EvenfoldTheme.Fonts.note.weight(.semibold))
+            .monospaced()
+            .foregroundStyle(isCovered ? EvenfoldTheme.buttonPrimaryText : EvenfoldTheme.textTertiary)
+            .frame(minWidth: 40, minHeight: 24)
+            .background(isCovered ? EvenfoldTheme.buttonPrimary : .clear, in: .capsule)
+            .overlay {
+                if !isCovered {
+                    Capsule().strokeBorder(EvenfoldTheme.separator, lineWidth: 1)
+                }
+            }
+    }
+
+    // MARK: - Notes
+
+    /// Apple Intelligence isn't available: say so, since cards show the outlets' own words instead.
+    @ViewBuilder
+    private var unavailableNote: some View {
+        if !model.isAnalysed && !model.coveredCountryCodes.isEmpty {
+            Label("Apple Intelligence isn't available, so each country shows what its outlets say in their own words.", systemImage: "info.circle")
                 .font(EvenfoldTheme.Fonts.meta)
                 .foregroundStyle(EvenfoldTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-
-        // The cards that are ready, most articles first.
-        ForEach(model.countries) { country in
-            CountryCard(country: country)
-            .transition(.opacity)
-        }
-
-        switch model.phase {
-        case .idle, .searching:
-            progressRow(String(localized: "Searching outlets across Europe…"))
-
-        case .searchingTopic:
-            progressRow(String(localized: "Not covered elsewhere yet. Looking at the wider topic…"))
-
-        case .analysing(let countryName):
-            progressRow(String(localized: "Analysing coverage from \(countryName)…"))
-
-        case .comparing:
-            progressRow(String(localized: "Comparing countries…"))
-
-        case .done:
-            EmptyView()
-
-        case .notEnoughCoverage:
-            messageCard(String(localized: "Not enough coverage across Europe yet. Check back later.\n\nNo English-language outlets outside \(story.country.name) have covered this story or its wider topic in the last few days. Evenfold checks \(EuropeSourceDirectory.countryCodes.count) countries."))
-        }
     }
 
-    /// A spinner with a short line about what's happening.
-    private func progressRow(_ text: String) -> some View {
-        HStack(spacing: EvenfoldTheme.gapSmall) {
-            ProgressView()
-            Text(text)
-                .font(EvenfoldTheme.Fonts.meta)
-                .foregroundStyle(EvenfoldTheme.textSecondary)
+    // MARK: - 3. Country cards, by region
+
+    @ViewBuilder
+    private var countrySections: some View {
+        switch model.phase {
+        case .idle, .searching, .searchingTopic:
+            // The countries aren't known yet: two grey cards stand in for them.
+            PlaceholderCard(lines: 3)
+            PlaceholderCard(lines: 3)
+
+        case .notEnoughCoverage:
+            messageCard(String(localized: "Not enough coverage across Europe yet. Check back later.\n\nNo English-language outlets outside \(story.country.name) have covered this story or its wider topic in the last few days."))
+
+        case .summarising, .analysing, .done:
+            // Empty regions are left out. Inside each, most articles first.
+            ForEach(EuropeRegion.allCases, id: \.self) { region in
+                let codes = model.countryCodes(in: region)
+                if !codes.isEmpty {
+                    VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
+                        Text(region.title)
+                            .evenfoldSectionLabel()
+                            .padding(.horizontal, EvenfoldTheme.gapTiny)
+                            .accessibilityAddTraits(.isHeader)
+
+                        ForEach(codes, id: \.self) { code in
+                            Group {
+                                if let country = model.card(for: code) {
+                                    CountryCard(country: country)
+                                        .transition(.opacity)
+                                } else {
+                                    PlaceholderCard(title: Country.with(code: code).name, lines: 3)
+                                }
+                            }
+                            // Lets the strip's capsules scroll to this card.
+                            .id(code)
+                        }
+                    }
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, EvenfoldTheme.gapTiny)
     }
 
     /// A card with a single message, e.g. "Not enough coverage…".
@@ -166,70 +255,89 @@ struct HowEuropeSeesItView: View {
             .fixedSize(horizontal: false, vertical: true)
             .evenfoldCard()
     }
-}
 
-/// "Across Europe": what every country reports, and where their framing differs.
-private struct ComparisonCard: View {
-    let comparison: EuropeComparison
+    // MARK: - Share
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
-            Text("Across Europe")
-                .font(EvenfoldTheme.Fonts.headline)
-                .foregroundStyle(EvenfoldTheme.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-
-            Text("Everyone reports")
-                .evenfoldSectionLabel()
-                .padding(.top, EvenfoldTheme.gapTiny)
-            Text(comparison.commonGround)
-                .font(EvenfoldTheme.Fonts.body)
-                .foregroundStyle(EvenfoldTheme.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !comparison.differences.isEmpty {
-                Text("Where they differ")
-                    .evenfoldSectionLabel()
-                    .padding(.top, EvenfoldTheme.gapSmall)
-                ForEach(comparison.differences, id: \.self) { difference in
-                    HStack(alignment: .firstTextBaseline, spacing: EvenfoldTheme.gapSmall) {
-                        Text(verbatim: "–")
-                            .foregroundStyle(EvenfoldTheme.textTertiary)
-                        Text(difference)
-                            .foregroundStyle(EvenfoldTheme.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(EvenfoldTheme.Fonts.body)
-                }
-            }
-        }
-        .evenfoldCard()
-        .accessibilityElement(children: .combine)
+    /// The result as a 1080 × 1350 picture in the dark theme (432 × 540 points at 2.5×).
+    private func makeShareImage() -> Image? {
+        // Up to 4 countries: the ones with the most articles.
+        let countries = model.countries
+            .filter { $0.framing != nil }
+            .sorted { $0.articles.count > $1.articles.count }
+        let renderer = ImageRenderer(
+            content: EuropeShareCard(headline: story.headline, countries: Array(countries.prefix(4)))
+                .frame(width: 432, height: 540)
+                .environment(\.colorScheme, .dark)
+        )
+        renderer.scale = 2.5
+        guard let picture = renderer.uiImage else { return nil }
+        return Image(uiImage: picture)
     }
 }
 
-/// One country: its name in bold, the outlets, what they focus on, how they frame it,
-/// any local angle, and that country's articles (in `SourcesSection`).
+// MARK: - Summary card
+
+/// "What Europe agrees on" (2–3 short facts) and, with 3+ countries, "Where countries differ".
+private struct SummaryCard: View {
+    let summary: EuropeSummary
+    let showsDifferences: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
+            Text("What Europe agrees on")
+                .evenfoldSectionLabel()
+                .accessibilityAddTraits(.isHeader)
+            ForEach(summary.agreedFacts, id: \.self) { fact in
+                HStack(alignment: .firstTextBaseline, spacing: EvenfoldTheme.gapSmall) {
+                    Text(verbatim: "–")
+                        .foregroundStyle(EvenfoldTheme.textTertiary)
+                    Text(fact)
+                        .foregroundStyle(EvenfoldTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(EvenfoldTheme.Fonts.body)
+            }
+
+            if showsDifferences, let differences = summary.differences {
+                Text("Where countries differ")
+                    .evenfoldSectionLabel()
+                    .padding(.top, EvenfoldTheme.gapSmall)
+                    .accessibilityAddTraits(.isHeader)
+                Text(differences)
+                    .font(EvenfoldTheme.Fonts.body)
+                    .foregroundStyle(EvenfoldTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .evenfoldCard()
+        .contentTransition(.opacity)
+    }
+}
+
+// MARK: - Country card
+
+/// One country: its name and number of articles, the angle its outlets take, how they frame
+/// the story, when it was first reported there, and its articles (in `SourcesSection`, closed).
 private struct CountryCard: View {
     let country: CountryCoverage
 
     var body: some View {
         VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(country.countryName)
                     .font(EvenfoldTheme.Fonts.headline)
                     .foregroundStyle(EvenfoldTheme.textPrimary)
                     .accessibilityAddTraits(.isHeader)
-                Text(country.outlets.joined(separator: " · "))
+                Spacer()
+                Text("^[\(country.articles.count) article](inflect: true)")
                     .font(EvenfoldTheme.Fonts.meta)
                     .foregroundStyle(EvenfoldTheme.textSecondary)
             }
 
-            // e.g. "FOCUS · HOUSING COSTS"
-            if let focus = country.focus {
-                Text("Focus · \(focus)")
-                    .evenfoldSectionLabel()
-                    .padding(.top, EvenfoldTheme.gapTiny)
+            // e.g. "Economy"
+            if let angle = country.angle {
+                AngleTag(angle: angle)
             }
 
             if let framing = country.framing {
@@ -237,33 +345,21 @@ private struct CountryCard: View {
                     .font(EvenfoldTheme.Fonts.body)
                     .foregroundStyle(EvenfoldTheme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-
-            // No analysis: show the outlets' own description of the story instead.
-            if country.framing == nil {
-                if let lead = country.articles.first {
-                    Text("Leads with “\(lead.title)”")
-                        .font(EvenfoldTheme.Fonts.body)
-                        .foregroundStyle(EvenfoldTheme.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let excerpt = country.excerpt {
-                    Text(excerpt)
-                        .font(EvenfoldTheme.Fonts.meta)
-                        .foregroundStyle(EvenfoldTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            // How they connect it to their own country, when they do.
-            if let localAngle = country.localAngle {
-                Label(localAngle, systemImage: "mappin.and.ellipse")
-                    .font(EvenfoldTheme.Fonts.meta)
+            } else if let excerpt = country.excerpt {
+                // No analysis: the outlets' own description of the story instead.
+                Text(excerpt)
+                    .font(EvenfoldTheme.Fonts.body)
                     .foregroundStyle(EvenfoldTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // This country's articles, in the same Sources list every Fold uses.
+            // e.g. "First reported 3h ago"
+            if let date = country.firstArticle?.publishedAt {
+                Text("First reported \(date.timeAgo)")
+                    .font(EvenfoldTheme.Fonts.note)
+                    .foregroundStyle(EvenfoldTheme.textTertiary)
+            }
+
             SourcesSection(
                 sources: country.articles.map { Source(name: $0.outlet, url: $0.url, title: $0.title) },
                 title: nil,
@@ -275,70 +371,177 @@ private struct CountryCard: View {
     }
 }
 
-#Preview("How Europe sees it") {
-    let sample = EuropeAnalysis(
+/// The small capsule with a country's angle, e.g. "Economy".
+private struct AngleTag: View {
+    let angle: String
+
+    var body: some View {
+        Text(angle)
+            .font(EvenfoldTheme.Fonts.note.weight(.semibold))
+            .foregroundStyle(EvenfoldTheme.textPrimary)
+            .padding(.horizontal, EvenfoldTheme.gapSmall)
+            .padding(.vertical, 3)
+            .background(EvenfoldTheme.cardInner, in: .capsule)
+            .accessibilityLabel("Angle: \(angle)")
+    }
+}
+
+// MARK: - Loading
+
+/// A card of grey shimmering lines, standing in for the summary or a country while they're written.
+/// `title` shows the country's name above the lines when it's already known.
+private struct PlaceholderCard: View {
+    var title: String?
+    var lines: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
+            if let title {
+                Text(title)
+                    .font(EvenfoldTheme.Fonts.headline)
+                    .foregroundStyle(EvenfoldTheme.textTertiary)
+            }
+            VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
+                SkeletonBar(width: 90, height: 18)
+                ForEach(0..<lines, id: \.self) { index in
+                    // The last line is shorter, like the end of a paragraph.
+                    SkeletonBar(width: index == lines - 1 ? 180 : nil)
+                }
+            }
+            .shimmering()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .evenfoldCard()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title.map { "Analysing \($0)…" } ?? "Loading")
+    }
+}
+
+// MARK: - Share picture
+
+/// What the shared picture shows: the neutral headline, "How Europe sees it",
+/// up to 4 countries with their angle and framing, and "Evenfold" at the bottom.
+private struct EuropeShareCard: View {
+    let headline: String
+    let countries: [CountryCoverage]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("How Europe sees it")
+                .evenfoldSectionLabel()
+            Text(headline)
+                .font(.headline)
+                .foregroundStyle(EvenfoldTheme.textPrimary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ForEach(countries) { country in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: EvenfoldTheme.gapSmall) {
+                        Text(country.countryName)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(EvenfoldTheme.textPrimary)
+                        if let angle = country.angle {
+                            AngleTag(angle: angle)
+                        }
+                    }
+                    // Never squeezed: up to 3 lines, so the sentence is shown in full.
+                    Text(country.framing ?? "")
+                        .font(.footnote)
+                        .foregroundStyle(EvenfoldTheme.textSecondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: EvenfoldTheme.gapSmall) {
+                EvenfoldMark(size: 18)
+                Text(verbatim: "Evenfold")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(EvenfoldTheme.textPrimary)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(EvenfoldTheme.background)
+    }
+}
+
+// MARK: - Previews
+
+/// A finished result with 5 countries, for previews.
+private let fiveCountrySample: EuropeAnalysis = {
+    func article(_ title: String, _ outlet: String, _ link: String, hoursAgo: Double) -> CoverageArticle {
+        CoverageArticle(title: title, outlet: outlet, url: URL(string: link)!, publishedAt: .now.addingTimeInterval(-hoursAgo * 3_600))
+    }
+    return EuropeAnalysis(
         countries: [
             CountryCoverage(
-                countryCode: "de", countryName: "Germany", outlets: ["DW", "The Local Germany"],
-                focus: "Rise of the right",
+                countryCode: "de", countryName: "Germany", angle: "Politics",
                 framing: "German outlets focus on the right-wing bloc's chances and what a change of government could mean for Europe.",
-                localAngle: nil,
                 articles: [
-                    CoverageArticle(title: "Spain goes to the polls as right-wing bloc eyes victory", outlet: "DW", url: URL(string: "https://www.dw.com/en/a")!),
-                    CoverageArticle(title: "What Spain's vote means for Berlin", outlet: "The Local Germany", url: URL(string: "https://www.thelocal.de/b")!),
+                    article("Spain goes to the polls as right-wing bloc eyes victory", "DW", "https://www.dw.com/en/a", hoursAgo: 6),
+                    article("What Spain's vote means for Berlin", "The Local Germany", "https://www.thelocal.de/b", hoursAgo: 3),
                 ]
             ),
             CountryCoverage(
-                countryCode: "ie", countryName: "Ireland", outlets: ["RTÉ"],
-                focus: "Housing costs",
+                countryCode: "ie", countryName: "Ireland", angle: "Human impact",
                 framing: "Irish coverage puts housing at the centre, describing it as the issue that dominated the campaign.",
-                localAngle: "It draws a comparison with Ireland's own housing debate.",
-                articles: [CoverageArticle(title: "Spaniards vote in national election dominated by housing", outlet: "RTÉ", url: URL(string: "https://www.rte.ie/news/c")!)]
+                articles: [article("Spaniards vote in national election dominated by housing", "RTÉ", "https://www.rte.ie/news/c", hoursAgo: 4)]
             ),
             CountryCoverage(
-                countryCode: "gb", countryName: "United Kingdom", outlets: ["BBC News"],
-                focus: "A tight race",
+                countryCode: "gb", countryName: "United Kingdom", angle: "Politics",
                 framing: "British outlets frame the vote as a close contest for the prime minister.",
-                localAngle: nil,
-                articles: [CoverageArticle(title: "Spaniards vote in general election with PM in tight race", outlet: "BBC News", url: URL(string: "https://www.bbc.co.uk/news/d")!)]
+                articles: [
+                    article("Spaniards vote in general election with PM in tight race", "BBC News", "https://www.bbc.co.uk/news/d", hoursAgo: 5),
+                    article("Spain election: what you need to know", "The Guardian", "https://www.theguardian.com/e", hoursAgo: 2),
+                ]
+            ),
+            CountryCoverage(
+                countryCode: "se", countryName: "Sweden", angle: "Diplomacy",
+                framing: "Swedish outlets look at what the result could mean for EU cooperation.",
+                articles: [article("Spain's election and the EU", "Radio Sweden", "https://www.sverigesradio.se/f", hoursAgo: 1)]
+            ),
+            CountryCoverage(
+                countryCode: "it", countryName: "Italy", angle: "Economy",
+                framing: "Italian coverage centres on markets and what the vote means for Spain's budget plans.",
+                articles: [article("Markets watch Spain's vote", "ANSA English", "https://www.ansa.it/g", hoursAgo: 2)]
             ),
         ],
-        comparison: EuropeComparison(
-            commonGround: "Outlets in every country report that Spain is holding a closely watched general election.",
-            differences: [
-                "Germany focuses on the right-wing bloc, while Ireland focuses on housing.",
-                "The United Kingdom frames it mainly as a close race for the prime minister.",
-            ]
+        summary: EuropeSummary(
+            agreedFacts: [
+                "Spain is holding a general election.",
+                "The result is expected to be close.",
+                "A right-wing bloc could form the next government.",
+            ],
+            differences: "Germany and the United Kingdom focus on the political race, while Ireland focuses on housing and Italy on markets."
         ),
         isAnalysed: true
     )
-    HowEuropeSeesItView(story: FoldStory.samples[0], model: .preview(sample))
+}()
+
+#Preview("How Europe sees it · 5 countries") {
+    HowEuropeSeesItView(story: FoldStory.samples[0], model: .preview(fiveCountrySample))
+        .preferredColorScheme(.dark)
+        .tint(EvenfoldTheme.textPrimary)
+}
+
+#Preview("Loading · 2 of 5 ready") {
+    HowEuropeSeesItView(story: FoldStory.samples[0], model: .previewLoading(fiveCountrySample, readyCount: 2))
         .preferredColorScheme(.dark)
         .tint(EvenfoldTheme.textPrimary)
 }
 
 #Preview("Not enough coverage") {
-    HowEuropeSeesItView(story: FoldStory.samples[1], model: .preview(EuropeAnalysis(countries: [], comparison: nil, isAnalysed: true)))
+    HowEuropeSeesItView(story: FoldStory.samples[1], model: .preview(EuropeAnalysis(countries: [], summary: nil, isAnalysed: true)))
         .preferredColorScheme(.dark)
         .tint(EvenfoldTheme.textPrimary)
 }
 
-#Preview("Wider topic") {
-    let sample = EuropeAnalysis(
-        countries: [
-            CountryCoverage(
-                countryCode: "ie", countryName: "Ireland", outlets: ["RTÉ"],
-                focus: "Irish players",
-                framing: "Irish coverage of snooker centres on how Irish players are faring in the current tournament.",
-                localAngle: nil,
-                articles: [CoverageArticle(title: "Irish hopes rest on Murphy at UK Championship", outlet: "RTÉ", url: URL(string: "https://www.rte.ie/sport/a")!)]
-            ),
-        ],
-        comparison: nil,
-        isAnalysed: true,
-        widerTopic: "Professional snooker"
-    )
-    HowEuropeSeesItView(story: FoldStory.samples[0], model: .preview(sample))
-        .preferredColorScheme(.dark)
-        .tint(EvenfoldTheme.textPrimary)
+#Preview("Share picture") {
+    EuropeShareCard(headline: FoldStory.samples[0].headline, countries: Array(fiveCountrySample.countries.prefix(4)))
+        .frame(width: 432, height: 540)
+        .environment(\.colorScheme, .dark)
 }

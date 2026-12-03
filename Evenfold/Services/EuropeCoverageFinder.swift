@@ -7,6 +7,8 @@ nonisolated struct CoverageArticle: Codable, Hashable, Identifiable {
     let title: String
     let outlet: String
     let url: URL
+    /// When the outlet published it. `nil` if the feed didn't say.
+    var publishedAt: Date? = nil
 
     var id: URL { url }
 }
@@ -16,32 +18,41 @@ nonisolated struct CountryCoverage: Codable, Hashable, Identifiable {
     /// Two-letter code, e.g. "ie".
     let countryCode: String
     let countryName: String
-    /// The outlets the articles came from, e.g. ["The Irish Times", "RTÉ"].
-    let outlets: [String]
-    /// A 2–4 word label for what these outlets focus on, e.g. "Housing costs".
-    let focus: String?
-    /// One or two sentences on how these outlets frame the story.
-    let framing: String?
-    /// How these outlets connect the story to their own country, if they do.
-    let localAngle: String?
-    /// A short excerpt from the outlets' own description of the story (shown when there's no analysis).
+    /// The angle these outlets take: one of `EuropeAngle.all`, e.g. "Economy". `nil` without Apple Intelligence.
+    var angle: String? = nil
+    /// One neutral sentence on how these outlets frame the story. `nil` without Apple Intelligence.
+    var framing: String? = nil
+    /// A short excerpt from the outlets' own description of the story (shown when there's no framing).
     var excerpt: String? = nil
-    /// Up to 2 articles, each with a "Read" link.
+    /// Up to 2 articles, shown in the card's Sources.
     let articles: [CoverageArticle]
 
     var id: String { countryCode }
+
+    /// The earliest article from this country that has a date, if any.
+    var firstArticle: CoverageArticle? {
+        articles.filter { $0.publishedAt != nil }.min { $0.publishedAt! < $1.publishedAt! }
+    }
 }
 
-/// The comparison across every country: what they share, and where they differ.
-nonisolated struct EuropeComparison: Codable, Hashable {
-    let commonGround: String
-    let differences: [String]
+/// The angles a country's coverage can take. The model picks exactly one of these.
+nonisolated enum EuropeAngle {
+    static let all = ["Economy", "Security", "Energy", "Politics", "Human impact", "Diplomacy", "Other"]
+}
+
+/// The summary at the top of the sheet, written from the articles' own headlines and descriptions.
+nonisolated struct EuropeSummary: Codable, Hashable {
+    /// 2–3 short facts reported by outlets in most countries.
+    var agreedFacts: [String]
+    /// 1–2 sentences on the main difference in focus between countries.
+    /// Only shown when 3 or more countries have coverage.
+    var differences: String?
 }
 
 /// Everything "How Europe sees it" shows for one story (this is what gets cached).
 nonisolated struct EuropeAnalysis: Codable {
     let countries: [CountryCoverage]
-    let comparison: EuropeComparison?
+    let summary: EuropeSummary?
     /// False when Apple Intelligence wasn't available, so only the coverage is shown.
     let isAnalysed: Bool
     /// Set when no other country covered the story itself, so the cards are about
@@ -62,9 +73,10 @@ nonisolated struct EuropeQuickCheck: Equatable {
 /// 2. Every outlet's free RSS feed is read and searched for those terms.
 ///    If that finds 1 or 2 other countries, NewsData is searched too (on the same outlets only).
 /// 3. Articles from the last 72 hours are grouped by the outlet's country (up to 2 per country).
-/// 4. For each country, Apple Intelligence analyses its outlets' headlines and descriptions:
-///    what they focus on, how they frame the story, and any local angle.
-/// 5. Finally it compares the countries: what they all report, and where they differ.
+/// 4. Apple Intelligence writes the summary from all the headlines and descriptions:
+///    what most countries report, and where their focus differs (streamed in as it's written).
+/// 5. For each country, Apple Intelligence picks the angle its outlets take and
+///    writes one sentence on how they frame the story.
 ///
 /// If no other country has covered the story itself (common for national news, e.g. UK sport),
 /// it falls back to the wider topic: Apple Intelligence names the topic (e.g. "Professional snooker")
@@ -82,7 +94,7 @@ struct EuropeCoverageFinder {
 
     /// Finished results, kept for 6 hours per story so the same work isn't repeated.
     /// (Only results with coverage are kept, so a story can still be found once other countries pick it up.)
-    static let cache = ResultCache<EuropeAnalysis>(name: "how-europe-sees-it-v3", maxAge: 6 * 60 * 60)
+    static let cache = ResultCache<EuropeAnalysis>(name: "how-europe-sees-it-v4", maxAge: 6 * 60 * 60)
 
     private let feeds = RSSNewsService()
     private let news = NewsDataService()
@@ -334,7 +346,7 @@ struct EuropeCoverageFinder {
 
     // MARK: - 4. Analyse one country
 
-    /// What this country's outlets focus on, how they frame the story, and any local angle,
+    /// The angle this country's outlets take and one sentence on how they frame the story,
     /// based only on their headlines and descriptions. `nil` if it can't be written.
     /// - Parameter widerTopic: Set when these articles are about the wider topic, not the story itself.
     func analyse(countryName: String, story: FoldStory, articles: [Article], widerTopic: String? = nil) async -> CountryAnalysis? {
@@ -370,40 +382,71 @@ struct EuropeCoverageFinder {
             CountryAnalysis.self,
             prompt: prompt,
             instructions: widerTopic == nil ? Self.analysisInstructions : Self.topicAnalysisInstructions,
-            jsonShape: #"{"focus": "2 to 4 words", "framing": "one or two sentences", "localAngle": "one sentence, or empty"}"#
+            jsonShape: #"{"angle": "Economy", "framing": "one sentence"}"#
         )
-        guard let analysis, !analysis.framing.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        guard var analysis, !analysis.framing.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        // News mode answers in plain JSON, so make sure the angle is really one of the list.
+        if !EuropeAngle.all.contains(analysis.angle) { analysis.angle = "Other" }
         return analysis
     }
 
-    // MARK: - 5. Compare the countries
+    // MARK: - 4. The summary
 
-    /// What every country reports in common, and where their framing differs.
-    func compare(_ countries: [CountryCoverage], story: FoldStory, widerTopic: String? = nil) async -> EuropeComparison? {
-        let analysed = countries.filter { $0.framing != nil }
-        guard isAvailable, analysed.count >= 2 else { return nil }
+    /// "What Europe agrees on" and "Where countries differ", written only from the articles'
+    /// headlines and descriptions. Streamed: `onPartial` gets the summary as it's being written.
+    /// `nil` if it can't be written (or Apple Intelligence isn't available).
+    func summarise(
+        _ groups: [(code: String, articles: [Article])],
+        story: FoldStory,
+        widerTopic: String? = nil,
+        onPartial: (EuropeSummary) -> Void
+    ) async -> EuropeSummary? {
+        guard isAvailable, !groups.isEmpty else { return nil }
 
-        let summaries = analysed.map { country in
-            "\(country.countryName) (focus: \(country.focus ?? "not given")): \(country.framing ?? "")"
+        // Each country's articles, in the outlets' own words.
+        let countryTexts = groups.map { group in
+            let articles = group.articles.map { article in
+                "- \(article.title)" + (article.summary.map { ": \($0.prefix(300))" } ?? "")
+            }
+            return "\(Country.with(code: group.code).name):\n" + articles.joined(separator: "\n")
         }
         let prompt = """
-        \(widerTopic.map { "The wider topic: \($0)" } ?? "The story: \(story.headline)")
+            \(widerTopic.map { "The wider topic: \($0)" } ?? "The story: \(story.headline)")
 
-        How outlets in each country frame it:
-        \(summaries.joined(separator: "\n"))
-        """
+            Articles from outlets in each country:
+            \(countryTexts.joined(separator: "\n\n"))
+            """
 
-        guard let overview = await generate(
-            EuropeOverview.self,
-            prompt: prompt,
-            instructions: Self.comparisonInstructions,
-            jsonShape: #"{"commonGround": "one sentence", "differences": ["point naming countries", "point naming countries"]}"#
-        ) else { return nil }
+        var written: SummaryDraft?
+        do {
+            let session = LanguageModelSession(instructions: Self.summaryInstructions)
+            let stream = session.streamResponse(to: prompt, generating: SummaryDraft.self)
+            for try await snapshot in stream {
+                onPartial(Self.cleaned(snapshot.content.agreedFacts ?? [], snapshot.content.differences))
+            }
+            written = try await stream.collect().content
+        } catch {
+            // The default safety filter often blocks news about conflicts or crime: try news mode (no streaming).
+            foldLog("How Europe sees it: summary failed (\(String(describing: error))), trying news mode")
+            written = await generate(
+                SummaryDraft.self,
+                prompt: prompt,
+                instructions: Self.summaryInstructions,
+                jsonShape: #"{"agreedFacts": ["short fact", "short fact"], "differences": "one or two sentences"}"#
+            )
+        }
+        guard let written else { return nil }
+        let summary = Self.cleaned(written.agreedFacts, written.differences)
+        return summary.agreedFacts.isEmpty ? nil : summary
+    }
 
-        let differences = overview.differences
+    /// Trims the model's text, drops empty lines and keeps at most 3 facts.
+    private static func cleaned(_ facts: [String], _ differences: String?) -> EuropeSummary {
+        let facts = facts
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        return EuropeComparison(commonGround: overview.commonGround, differences: Array(differences.prefix(3)))
+        let differences = differences?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return EuropeSummary(agreedFacts: Array(facts.prefix(3)), differences: differences?.isEmpty == false ? differences : nil)
     }
 
     /// The outlet's name from `EuropeSources.json` (e.g. "BBC News"), or the name the feed gave.
@@ -537,7 +580,7 @@ struct EuropeCoverageFinder {
     private static let analysisInstructions = """
         You analyse how news outlets from one country cover a story.
         Use only the headlines and descriptions from those outlets.
-        Say what they focus on and which angle, consequence or concern they emphasise
+        Pick the one angle they mostly take, and write one sentence on what they emphasise
         compared with the plain facts of the story.
         Be neutral and specific. Never add facts, names, numbers or opinions that are not in their text.
         Do not judge whether the outlets are right or wrong.
@@ -554,15 +597,18 @@ struct EuropeCoverageFinder {
     private static let topicAnalysisInstructions = """
         You analyse how news outlets from one country are covering a wider topic.
         The articles are about the topic in general, not one particular story.
-        Say which part of the topic they focus on and which angle or concern they emphasise.
+        Pick the one angle they mostly take, and write one sentence on which part of the topic they focus on.
         Use only the headlines and descriptions given.
         Be neutral and specific. Never add facts, names, numbers or opinions that are not in their text.
         """
 
-    private static let comparisonInstructions = """
-        You compare how outlets in different European countries frame the same story.
-        Use only the summaries you are given. Name the countries when describing differences.
-        Be neutral. Never add facts that are not in the summaries.
+    private static let summaryInstructions = """
+        You summarise how outlets in different European countries report the same story.
+        Use only the headlines and descriptions you are given.
+        First list 2 or 3 short facts that outlets in most of the countries report.
+        Then, in 1 or 2 sentences, describe the main difference in what the countries focus on,
+        naming the countries.
+        Be neutral. Never add facts, names, numbers or opinions that are not in the text.
         """
 }
 
@@ -579,14 +625,11 @@ nonisolated struct SearchTerms: Codable {
 
 @Generable
 nonisolated struct CountryAnalysis: Codable {
-    @Guide(description: "A 2 to 4 word label for what these outlets focus on, e.g. \"Housing costs\" or \"Impact on the EU\"")
-    var focus: String
+    @Guide(description: "The one angle these outlets mostly take", .anyOf(EuropeAngle.all))
+    var angle: String
 
-    @Guide(description: "One or two neutral sentences on how these outlets frame the story: what they emphasise and which angle they take, based only on their headlines and descriptions")
+    @Guide(description: "One neutral sentence on how these outlets frame the story: what they emphasise, based only on their headlines and descriptions")
     var framing: String
-
-    @Guide(description: "One sentence on how these outlets connect the story to their own country, only if their text does; otherwise empty")
-    var localAngle: String?
 }
 
 @Generable
@@ -599,10 +642,10 @@ nonisolated struct WiderTopic: Codable {
 }
 
 @Generable
-nonisolated struct EuropeOverview: Codable {
-    @Guide(description: "One neutral sentence on what the outlets in every country report in common")
-    var commonGround: String
+nonisolated struct SummaryDraft: Codable {
+    @Guide(description: "2 or 3 short facts that outlets in most of the countries report", .minimumCount(2), .maximumCount(3))
+    var agreedFacts: [String]
 
-    @Guide(description: "Up to 3 short points on how the framing differs between countries, each naming the countries", .maximumCount(3))
-    var differences: [String]
+    @Guide(description: "1 or 2 neutral sentences on the main difference in what the countries focus on, naming the countries")
+    var differences: String
 }
