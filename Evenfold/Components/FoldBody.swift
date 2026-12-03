@@ -31,9 +31,8 @@ struct FoldBody<Accessory: View>: View {
     @State private var infoSource: Source?
     /// The article the person tapped in Sources. Setting it opens it in Safari.
     @State private var openArticle: Source?
-    /// Whether Sources is open, remembered between Folds and launches. Closed at first.
-    @AppStorage("foldSourcesExpanded") private var sourcesExpanded = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// True while the Sources sheet (from the small "4 sources →" link) is open.
+    @State private var showsSources = false
     /// Text size, font and spacing from the "Aa" sheet, applied to the facts.
     private var reading = ReadingSettings()
     /// True while "How Europe sees it" is open.
@@ -81,11 +80,6 @@ struct FoldBody<Accessory: View>: View {
                     FoldSlider(sideA: story.leftSide, sideB: story.rightSide, position: $foldPosition, terms: story.hardTerms)
                     leanDetails
                 }
-
-                // Only shown when there are real outlets to open.
-                if !story.sources.isEmpty {
-                    sourcesSection
-                }
             } else {
                 // No outlets from both the left and the right side: no made-up Side A and Side B,
                 // just how each outlet covered it.
@@ -105,6 +99,12 @@ struct FoldBody<Accessory: View>: View {
             if !story.isFromUserText {
                 yourTakeSection
             }
+
+            // A small link to the articles, kept out of the way at the bottom.
+            // (Without both sides, the outlets are already listed above.)
+            if story.hasBothSides && !story.sources.isEmpty {
+                sourcesLink
+            }
         }
         // Remember that this Fold was read, and which side it was leaned into.
         // (Not for Folds made from the person's own text: those are only stored if they tap Save.)
@@ -114,6 +114,11 @@ struct FoldBody<Accessory: View>: View {
         // "About this outlet" shows facts about the outlet.
         .sheet(item: $infoSource) { source in
             SourceInfoSheet(source: source)
+                .evenfoldSheet()
+        }
+        // "4 sources →" lists every article, with each outlet's lean and headline.
+        .sheet(isPresented: $showsSources) {
+            SourcesSheet(sources: story.sources)
                 .evenfoldSheet()
         }
         // Tapping a source opens its article in Safari (in Reader mode when possible).
@@ -291,65 +296,18 @@ struct FoldBody<Accessory: View>: View {
 
     // MARK: - Sources
 
-    /// Collapsed: one row with the outlet names, "4 sources" and a chevron.
-    /// Expanded: one row per article (the outlet's name, the article's headline and an arrow).
-    /// Tapping an article row opens it in Safari; press and hold for facts about the outlet.
-    private var sourcesSection: some View {
-        VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
-            GroupLabel("Sources")
-
-            CardGroup {
-                sourcesToggle
-
-                if sourcesExpanded {
-                    ForEach(story.sources) { source in
-                        sourceRow(source)
-                    }
-                    .transition(.opacity)
-                }
-            }
-        }
-    }
-
-    /// The row that opens and closes Sources. Shows the outlet names only while closed.
-    private var sourcesToggle: some View {
-        // Each outlet once, in the order they appear.
-        var seenOutlets = Set<String>()
-        let outletNames = story.sources.map(\.name).filter { seenOutlets.insert($0).inserted }
-
-        return Button {
-            withAnimation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion)) {
-                sourcesExpanded.toggle()
-            }
+    /// "4 sources →": a quiet link that opens the Sources sheet.
+    private var sourcesLink: some View {
+        Button {
+            showsSources = true
         } label: {
-            HStack(spacing: EvenfoldTheme.gapMedium) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("^[\(story.sources.count) source](inflect: true)")
-                        .font(EvenfoldTheme.Fonts.rowTitle)
-                        .foregroundStyle(EvenfoldTheme.textPrimary)
-                    if !sourcesExpanded {
-                        Text(verbatim: outletNames.joined(separator: ", "))
-                            .font(EvenfoldTheme.Fonts.meta)
-                            .foregroundStyle(EvenfoldTheme.textSecondary)
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(2)
-                            .transition(.opacity)
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
-                    .foregroundStyle(EvenfoldTheme.textTertiary)
-                    .rotationEffect(.degrees(sourcesExpanded ? 180 : 0))
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, EvenfoldTheme.cardPadding)
-            .padding(.vertical, 14)
-            .contentShape(.rect)
+            Text(verbatim: String(AttributedString(localized: "^[\(story.sources.count) source](inflect: true)").characters) + " →")
+                .font(EvenfoldTheme.Fonts.meta)
+                .foregroundStyle(EvenfoldTheme.textSecondary)
         }
-        .buttonStyle(.evenfoldRow)
-        .accessibilityValue(sourcesExpanded ? Text("Expanded") : Text(verbatim: outletNames.joined(separator: ", ")))
-        .accessibilityHint(sourcesExpanded ? "Hides the sources" : "Shows each source's headline")
+        .buttonStyle(.plain)
+        .padding(.horizontal, EvenfoldTheme.cardPadding)
+        .accessibilityHint("Lists the articles this Fold was made from")
     }
 
     /// When the story isn't covered from both sides: one line per outlet with its headline

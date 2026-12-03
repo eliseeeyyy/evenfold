@@ -162,6 +162,8 @@ struct FoldSlider: View {
                         .font(reading.font(for: .body).weight(.semibold))
                         .foregroundStyle(EvenfoldTheme.textBody)
                         .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                    outletNames(side)
                 }
 
             case .full:
@@ -172,6 +174,8 @@ struct FoldSlider: View {
                         .foregroundStyle(EvenfoldTheme.textBody)
                         // Shrinks a little rather than being cut off, if the summary is long.
                         .minimumScaleFactor(0.6)
+                    Spacer(minLength: 0)
+                    outletNames(side)
                 }
             }
         }
@@ -186,6 +190,18 @@ struct FoldSlider: View {
         .contentShape(.rect)
         .onTapGesture {
             snap(to: panel == .sideA ? .sideA : .sideB)
+        }
+    }
+
+    /// The side's outlets in small text, e.g. "The Guardian, The Mirror".
+    /// Nothing for the AI-written counter-view, which has no outlets.
+    @ViewBuilder
+    private func outletNames(_ side: FoldSide) -> some View {
+        if !side.sourceNames.isEmpty {
+            Text(verbatim: side.sourceNames.joined(separator: ", "))
+                .font(EvenfoldTheme.Fonts.note)
+                .foregroundStyle(EvenfoldTheme.textSecondary)
+                .lineLimit(2)
         }
     }
 
@@ -269,9 +285,9 @@ struct FoldSlider: View {
     private var accessibilityValue: String {
         switch position {
         case .sideA:
-            "\(FoldPosition.sideA.title). \(sideA.label). \(sideA.summary)"
+            "\(FoldPosition.sideA.title). \(sideA.label). \(sideA.summary) \(sideA.sourceNames.joined(separator: ", "))"
         case .sideB:
-            "\(FoldPosition.sideB.title). \(sideB.label). \(sideB.summary)"
+            "\(FoldPosition.sideB.title). \(sideB.label). \(sideB.summary) \(sideB.sourceNames.joined(separator: ", "))"
         case .both:
             "\(FoldPosition.both.title). \(FoldPosition.sideA.title): \(sideA.label). \(FoldPosition.sideB.title): \(sideB.label)."
         }
