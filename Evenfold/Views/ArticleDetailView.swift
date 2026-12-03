@@ -312,6 +312,22 @@ struct ArticleDetailView: View {
 
     // MARK: - The Fold
 
+    /// The article as a simple story (headline, summary as its one fact, no sides yet),
+    /// so "How Europe sees it" can search for it before the Fold is ready.
+    private var articleStory: FoldStory {
+        FoldStory(
+            id: article.id,
+            headline: article.title,
+            country: article.country ?? Country.with(code: selectedCountryCode),
+            category: article.category ?? "",
+            publishedAt: article.publishedAt ?? .now,
+            facts: article.summary.map { [$0] } ?? [],
+            leftSide: FoldSide(label: "", summary: "", sourceNames: []),
+            rightSide: FoldSide(label: "", summary: "", sourceNames: []),
+            sources: [Source(name: article.sourceName, url: article.articleURL, title: article.title)]
+        )
+    }
+
     /// True once the finished Fold (with its own Sources) is showing.
     private var isFolded: Bool {
         if case .folded = foldModel.state { return true }
@@ -371,9 +387,11 @@ struct ArticleDetailView: View {
                 }
             }
 
-            // Until the Fold is ready, Sources lists this story's own article.
-            // (The finished Fold shows every outlet's article in its own Sources.)
+            // Until the Fold is ready, "How Europe sees it" works from the article itself,
+            // and Sources lists this story's own article.
+            // (The finished Fold shows both itself, with every outlet's article in Sources.)
             if !isFolded {
+                HowEuropeButton(story: articleStory)
                 SourcesSection(sources: [Source(name: article.sourceName, url: article.articleURL, title: article.title)])
             }
         }

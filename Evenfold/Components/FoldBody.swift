@@ -29,11 +29,6 @@ struct FoldBody<Accessory: View>: View {
     @State private var foldPosition: FoldPosition = .both
     /// Text size, font and spacing from the "Aa" sheet, applied to the facts.
     private var reading = ReadingSettings()
-    /// True while "How Europe sees it" is open.
-    @State private var showsEurope = false
-    /// Other countries whose outlets cover this story (or its wider topic),
-    /// from a quick free check of their feeds. `nil` while the check is running.
-    @State private var europeCheck: EuropeQuickCheck?
 
     /// On-device storage (SwiftData), used to save reading history and "Where do you stand?".
     @Environment(\.modelContext) private var modelContext
@@ -74,7 +69,12 @@ struct FoldBody<Accessory: View>: View {
                     FoldSlider(sideA: story.leftSide, sideB: story.rightSide, position: $foldPosition, terms: story.hardTerms)
                     leanDetails
                 }
+            }
 
+            // On every Fold, between the facts/sides and the sources.
+            HowEuropeButton(story: story)
+
+            if story.hasBothSides {
                 sourcesSection
             } else {
                 // No outlets from both the left and the right side: no made-up Side A and Side B,
@@ -90,8 +90,6 @@ struct FoldBody<Accessory: View>: View {
             }
 
             accessory
-
-            howEuropeButton
 
             // Only shown when there's at least one word pair (and real sides to compare).
             if story.hasBothSides && !story.wordPairs.isEmpty {
@@ -182,56 +180,6 @@ struct FoldBody<Accessory: View>: View {
         case .sideB: tracker.markViewed(story, side: .right)
         case .both: tracker.markViewed(story, side: nil)
         }
-    }
-
-    // MARK: - How Europe sees it
-
-    /// Full-width glass button with a globe. Opens "How Europe sees it".
-    /// Underneath the title it says how many other countries cover the story,
-    /// from a quick free check that runs as soon as the Fold appears.
-    private var howEuropeButton: some View {
-        Button {
-            showsEurope = true
-        } label: {
-            VStack(spacing: 2) {
-                Label("How Europe sees it", systemImage: "globe.europe.africa")
-                    .font(EvenfoldTheme.Fonts.button)
-                Text(europeStatus)
-                    .font(EvenfoldTheme.Fonts.note)
-                    .foregroundStyle(EvenfoldTheme.textSecondary)
-                    .contentTransition(.opacity)
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.vertical, EvenfoldTheme.gapTiny)
-        }
-        .buttonStyle(.glass)
-        // Greyed out when no other country has covered the story, so it never opens an empty screen.
-        .disabled(europeCheck?.countries.isEmpty == true)
-        .accessibilityHint("Shows how outlets in other European countries frame this story")
-        .animation(EvenfoldTheme.Motion.standard, value: europeCheck)
-        .task(id: story.id) {
-            europeCheck = await EuropeCoverageFinder().quickCheck(for: story)
-        }
-        .sheet(isPresented: $showsEurope) {
-            HowEuropeSeesItView(story: story)
-                .evenfoldSheet()
-        }
-    }
-
-    /// e.g. "Checking European outlets…", "Covered in 3 countries", "Wider topic in 4 countries"
-    /// or "Not covered elsewhere in Europe yet".
-    private var europeStatus: String {
-        guard let europeCheck else {
-            return String(localized: "Checking European outlets…")
-        }
-        let count = europeCheck.countries.count
-        if count == 0 {
-            return String(localized: "Not covered elsewhere in Europe yet")
-        }
-        if europeCheck.isWiderTopic {
-            return String(AttributedString(localized: "Wider topic in ^[\(count) country](inflect: true)").characters)
-        }
-        return String(AttributedString(localized: "Covered in ^[\(count) country](inflect: true)").characters)
     }
 
     // MARK: - Words they used
