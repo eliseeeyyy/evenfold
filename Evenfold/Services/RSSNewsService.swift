@@ -15,11 +15,12 @@ struct RSSNewsService: NewsService {
 
     /// Downloaded feeds are kept for 10 minutes, so searching several times in a row
     /// (e.g. folding a few stories) doesn't download the same feeds again.
-    private static var recentFeeds: [URL: (downloadedAt: Date, articles: [Article])] = [:]
+    /// Keyed by the feed's address and the limits it was read with (see `Limits`).
+    private static var recentFeeds: [String: (downloadedAt: Date, articles: [Article])] = [:]
     private let feedMaxAge: TimeInterval = 10 * 60
     /// Feeds downloading right now. If two parts of the app ask for the same feed at once
     /// (e.g. the launch prefetch and the Today screen), they share one download.
-    private static var downloading: [URL: Task<[Article], Never>] = [:]
+    private static var downloading: [String: Task<[Article], Never>] = [:]
     /// Stories older than this (48 hours) are left out.
     nonisolated static let maxAge: TimeInterval = 48 * 60 * 60
     /// The most stories kept from one feed (its newest ones). Enough for finding other
@@ -27,6 +28,17 @@ struct RSSNewsService: NewsService {
     nonisolated static let storiesPerFeed = 40
     /// The most stories the headline list shows from one outlet.
     private static let headlinesPerOutlet = 15
+
+    /// How much of a feed is kept: stories up to `maxAge` old, at most `maxStories` of them.
+    nonisolated struct Limits: Sendable {
+        let maxAge: TimeInterval
+        let maxStories: Int
+
+        /// For Today and Folds: the last 48 hours, the 40 newest stories.
+        static let standard = Limits(maxAge: RSSNewsService.maxAge, maxStories: RSSNewsService.storiesPerFeed)
+        /// For "How Europe sees it": every story from the last 72 hours, however many there are.
+        static let wide = Limits(maxAge: 72 * 60 * 60, maxStories: .max)
+    }
 
     /// The connection used for feeds. A feed that takes longer than 5 seconds in total
     /// is given up on, so one slow outlet never holds up the whole screen.
@@ -270,27 +282,30 @@ struct RSSNewsService: NewsService {
 
     /// Downloads and reads any one feed, e.g. an outlet's feed for "How Europe sees it".
     /// Returns no articles if it fails.
-    func articles(fromFeedAt url: URL, outlet: String, countryCode: String) async -> [Article] {
-        await articles(from: RSSFeed(outlet: outlet, url: url, kind: .searchOnly), countryCode: countryCode)
+    /// - Parameter limits: How much of the feed to keep (`.wide` keeps everything from the last 72 hours).
+    func articles(fromFeedAt url: URL, outlet: String, countryCode: String, limits: Limits = .standard) async -> [Article] {
+        await articles(from: RSSFeed(outlet: outlet, url: url, kind: .searchOnly), countryCode: countryCode, limits: limits)
     }
 
     /// One feed's stories: from the last 10 minutes if we have them, otherwise downloaded.
     /// Returns no articles if it fails, so one broken feed never stops the others.
-    private func articles(from feed: RSSFeed, countryCode: String?) async -> [Article] {
-        if let recent = Self.recentFeeds[feed.url], Date.now.timeIntervalSince(recent.downloadedAt) < feedMaxAge {
+    private func articles(from feed: RSSFeed, countryCode: String?, limits: Limits = .standard) async -> [Article] {
+        // The same feed read with different limits is kept separately.
+        let key = "\(limits.maxStories)|\(feed.url.absoluteString)"
+        if let recent = Self.recentFeeds[key], Date.now.timeIntervalSince(recent.downloadedAt) < feedMaxAge {
             return recent.articles
         }
         // Already downloading? Wait for that download instead of starting a second one.
-        if let running = Self.downloading[feed.url] {
+        if let running = Self.downloading[key] {
             return await running.value
         }
-        let job = Task { await Self.download(feed, countryCode: countryCode) }
-        Self.downloading[feed.url] = job
+        let job = Task { await Self.download(feed, countryCode: countryCode, limits: limits) }
+        Self.downloading[key] = job
         let articles = await job.value.map(Self.withFirstSeenTime)
-        Self.downloading[feed.url] = nil
+        Self.downloading[key] = nil
         // Only keep a feed that worked, so a failed one is tried again next time.
         if !articles.isEmpty {
-            Self.recentFeeds[feed.url] = (.now, articles)
+            Self.recentFeeds[key] = (.now, articles)
         }
         return articles
     }
@@ -312,14 +327,14 @@ struct RSSNewsService: NewsService {
     }
 
     /// Downloads one feed and turns it into articles.
-    private static func download(_ feed: RSSFeed, countryCode: String?) async -> [Article] {
+    private static func download(_ feed: RSSFeed, countryCode: String?, limits: Limits) async -> [Article] {
         let name = "\(countryCode ?? "europe") · \(feed.outlet)"
         let start = ContinuousClock.now
         do {
             let (data, _) = try await session.data(from: feed.url)
             let downloaded = secondsSince(start)
             let readStart = ContinuousClock.now
-            let result = await read(data, feed: feed, countryCode: countryCode)
+            let result = await read(data, feed: feed, countryCode: countryCode, limits: limits)
             if result.isBroken {
                 newsLog("\(name): BROKEN XML, \(result.articles.count) stories could still be read")
             }
@@ -332,17 +347,17 @@ struct RSSNewsService: NewsService {
     }
 
     /// Reads the feed and tidies its stories in the background, so scrolling stays smooth.
-    /// Keeps only real news from the last 48 hours, at most the 15 newest.
+    /// Keeps only real news within the limits (normally the last 48 hours, at most the 40 newest).
     @concurrent
-    nonisolated private static func read(_ data: Data, feed: RSSFeed, countryCode: String?) async -> (articles: [Article], itemCount: Int, isBroken: Bool) {
+    nonisolated private static func read(_ data: Data, feed: RSSFeed, countryCode: String?, limits: Limits) async -> (articles: [Article], itemCount: Int, isBroken: Bool) {
         let (items, isBroken) = RSSParser.read(data)
-        let oldest = Date.now.addingTimeInterval(-maxAge)
+        let oldest = Date.now.addingTimeInterval(-limits.maxAge)
         let articles = items
             .compactMap { article(from: $0, feed: feed, countryCode: countryCode) }
-            // Only the last 48 hours: some feeds keep very old stories pinned at the top.
+            // Only recent stories: some feeds keep very old stories pinned at the top.
             .filter { ($0.publishedAt ?? .now) >= oldest }
             .sorted { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
-            .prefix(storiesPerFeed)
+            .prefix(limits.maxStories)
         return (Array(articles), items.count, isBroken)
     }
 

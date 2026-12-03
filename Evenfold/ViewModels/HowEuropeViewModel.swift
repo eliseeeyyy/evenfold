@@ -70,6 +70,9 @@ final class HowEuropeViewModel {
         Set(articlesByCountry.keys)
     }
 
+    /// Countries with coverage, other than the story's own. Set when the search finishes.
+    private(set) var otherCountryCount = 0
+
     /// The finished card for a country, or `nil` while it's still being analysed.
     func card(for code: String) -> CountryCoverage? {
         countries.first { $0.countryCode == code }
@@ -100,7 +103,7 @@ final class HowEuropeViewModel {
 
         // Saved in the last 6 hours? Show it straight away.
         if let saved = EuropeCoverageFinder.cache.value(for: story.id) {
-            show(saved)
+            show(saved, storyCountry: story.country.code)
             return
         }
 
@@ -109,7 +112,7 @@ final class HowEuropeViewModel {
 
         let terms = await finder.searchTerms(for: story)
         foldLog("How Europe sees it: searching for \(terms)")
-        var groups = await finder.coverage(for: terms, storyCountry: story.country.code)
+        var groups = await finder.coverage(for: story, terms: terms)
         foldLog("How Europe sees it: coverage from \(groups.map(\.code)) (story is from \(story.country.code))")
 
         // No other country covered the story itself? Look at its wider topic instead.
@@ -130,6 +133,7 @@ final class HowEuropeViewModel {
         for group in groups {
             articlesByCountry[group.code] = group.articles.map(Self.coverageArticle)
         }
+        otherCountryCount = groups.filter { $0.code != story.country.code }.count
 
         // 1. The summary at the top, streamed in as it's written.
         if isAnalysed {
@@ -163,12 +167,13 @@ final class HowEuropeViewModel {
     }
 
     /// Shows a finished (saved) result.
-    private func show(_ saved: EuropeAnalysis) {
+    private func show(_ saved: EuropeAnalysis, storyCountry: String? = nil) {
         countries = saved.countries
         summary = saved.summary
         isAnalysed = saved.isAnalysed
         widerTopic = saved.widerTopic
         articlesByCountry = Dictionary(uniqueKeysWithValues: saved.countries.map { ($0.countryCode, $0.articles) })
+        otherCountryCount = saved.countries.filter { $0.countryCode != storyCountry }.count
         phase = saved.countries.isEmpty ? .notEnoughCoverage : .done
     }
 

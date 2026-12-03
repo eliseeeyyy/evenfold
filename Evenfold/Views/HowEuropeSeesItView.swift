@@ -131,6 +131,13 @@ struct HowEuropeSeesItView: View {
 
             countryStrip(proxy: proxy)
 
+            // Shown rather than hiding the result when there's just one other country so far.
+            if model.otherCountryCount == 1 && !isLoading {
+                Text("Only covered in 1 other country so far")
+                    .font(EvenfoldTheme.Fonts.note)
+                    .foregroundStyle(EvenfoldTheme.textSecondary)
+            }
+
             // e.g. "First reported by DW, Germany · 3h ago"
             if let first = model.firstReport, let date = first.article.publishedAt {
                 Text("First reported by \(first.article.outlet), \(Country.with(code: first.countryCode).name) · \(date.timeAgo)")
