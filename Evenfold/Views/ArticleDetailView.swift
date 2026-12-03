@@ -312,9 +312,15 @@ struct ArticleDetailView: View {
 
     // MARK: - The Fold
 
+    /// True once the finished Fold (with its own Sources) is showing.
+    private var isFolded: Bool {
+        if case .folded = foldModel.state { return true }
+        return false
+    }
+
     /// An Unfold button first, then the Fold streaming in, then the finished Fold.
     private var foldSection: some View {
-        Group {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapSection) {
             switch foldModel.state {
             case .notFolded:
                 VStack(spacing: EvenfoldTheme.gapLarge) {
@@ -363,6 +369,12 @@ struct ArticleDetailView: View {
 
                     explainButton
                 }
+            }
+
+            // Until the Fold is ready, Sources lists this story's own article.
+            // (The finished Fold shows every outlet's article in its own Sources.)
+            if !isFolded {
+                SourcesSection(sources: [Source(name: article.sourceName, url: article.articleURL, title: article.title)])
             }
         }
         // Smoothly swap the button for the Fold as it arrives.
