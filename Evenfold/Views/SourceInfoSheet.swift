@@ -202,22 +202,26 @@ struct LeanScale: View {
     }
 }
 
-/// Five tiny dots with the rated step filled in, shown next to a source name in a Fold.
-/// Shows nothing if the outlet has no independent rating.
-struct LeanDots: View {
+/// One small dot next to a source name in a Fold: ● left side, ◐ centre, ○ right side,
+/// so outlets from each side are easy to compare. Shows nothing if the outlet has no independent rating.
+struct LeanSideDot: View {
     let sourceName: String
 
     var body: some View {
-        if let info = SourceDirectory.info(for: sourceName), info.hasRating, let position = info.lean.position {
-            HStack(spacing: 2.5) {
-                ForEach(0..<Lean.scale.count, id: \.self) { index in
-                    Circle()
-                        .fill(index == position ? EvenfoldTheme.textPrimary : EvenfoldTheme.cardInner)
-                        .frame(width: 5, height: 5)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Rated \(info.lean.title) by \(info.leanSource)")
+        if let info = SourceDirectory.info(for: sourceName), info.hasRating, let symbol = symbol(for: info.lean) {
+            Image(systemName: symbol)
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(EvenfoldTheme.textSecondary)
+                .accessibilityLabel("Rated \(info.lean.title) by \(info.leanSource)")
+        }
+    }
+
+    private func symbol(for lean: Lean) -> String? {
+        switch lean {
+        case .left, .centreLeft: "circle.fill"
+        case .centre: "circle.lefthalf.filled"
+        case .centreRight, .right: "circle"
+        case .unknown: nil
         }
     }
 }

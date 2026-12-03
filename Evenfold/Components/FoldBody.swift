@@ -31,6 +31,9 @@ struct FoldBody<Accessory: View>: View {
     @State private var infoSource: Source?
     /// The article the person tapped in Sources. Setting it opens it in Safari.
     @State private var openArticle: Source?
+    /// Whether Sources is open, remembered between Folds and launches. Closed at first.
+    @AppStorage("foldSourcesExpanded") private var sourcesExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Text size, font and spacing from the "Aa" sheet, applied to the facts.
     private var reading = ReadingSettings()
     /// True while "How Europe sees it" is open.
@@ -288,18 +291,65 @@ struct FoldBody<Accessory: View>: View {
 
     // MARK: - Sources
 
-    /// One row per article: the outlet's name, the article's headline and an arrow.
-    /// Tapping a row opens the article in Safari; press and hold for facts about the outlet.
+    /// Collapsed: one row with the outlet names, "4 sources" and a chevron.
+    /// Expanded: one row per article (the outlet's name, the article's headline and an arrow).
+    /// Tapping an article row opens it in Safari; press and hold for facts about the outlet.
     private var sourcesSection: some View {
         VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
             GroupLabel("Sources")
 
             CardGroup {
-                ForEach(story.sources) { source in
-                    sourceRow(source)
+                sourcesToggle
+
+                if sourcesExpanded {
+                    ForEach(story.sources) { source in
+                        sourceRow(source)
+                    }
+                    .transition(.opacity)
                 }
             }
         }
+    }
+
+    /// The row that opens and closes Sources. Shows the outlet names only while closed.
+    private var sourcesToggle: some View {
+        // Each outlet once, in the order they appear.
+        var seenOutlets = Set<String>()
+        let outletNames = story.sources.map(\.name).filter { seenOutlets.insert($0).inserted }
+
+        return Button {
+            withAnimation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion)) {
+                sourcesExpanded.toggle()
+            }
+        } label: {
+            HStack(spacing: EvenfoldTheme.gapMedium) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("^[\(story.sources.count) source](inflect: true)")
+                        .font(EvenfoldTheme.Fonts.rowTitle)
+                        .foregroundStyle(EvenfoldTheme.textPrimary)
+                    if !sourcesExpanded {
+                        Text(verbatim: outletNames.joined(separator: ", "))
+                            .font(EvenfoldTheme.Fonts.meta)
+                            .foregroundStyle(EvenfoldTheme.textSecondary)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                            .transition(.opacity)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
+                    .foregroundStyle(EvenfoldTheme.textTertiary)
+                    .rotationEffect(.degrees(sourcesExpanded ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, EvenfoldTheme.cardPadding)
+            .padding(.vertical, 14)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.evenfoldRow)
+        .accessibilityValue(sourcesExpanded ? Text("Expanded") : Text(verbatim: outletNames.joined(separator: ", ")))
+        .accessibilityHint(sourcesExpanded ? "Hides the sources" : "Shows each source's headline")
     }
 
     /// When the story isn't covered from both sides: one line per outlet with its headline
@@ -337,8 +387,8 @@ struct FoldBody<Accessory: View>: View {
                         Text(source.name)
                             .font(EvenfoldTheme.Fonts.rowTitle)
                             .foregroundStyle(EvenfoldTheme.textPrimary)
-                        // Tiny lean dots, only if the outlet has an independent rating.
-                        LeanDots(sourceName: source.name)
+                        // ● left, ◐ centre, ○ right; only if the outlet has an independent rating.
+                        LeanSideDot(sourceName: source.name)
                     }
                     // The article's headline, or its website when the headline isn't known.
                     Text(source.title ?? source.url.host()?.replacing("www.", with: "") ?? "")
