@@ -3,7 +3,7 @@ import SwiftUI
 /// Shown for a moment when the app opens. It looks exactly like the system launch screen
 /// (the "LaunchLogo" image at its natural size, centred on the whole screen, on the
 /// "LaunchBackground" colour), so there's no jump when the app takes over.
-/// As soon as the app is ready underneath, it fades out (0.3 s) into Today. No extra waiting.
+/// It stays for 1 second in total: the logo shows for 0.7 s, then fades out (0.3 s) into Today.
 struct LaunchView: View {
     /// Called when the fade-out is done, so the app can remove this view.
     var onFinish: () -> Void
@@ -27,7 +27,8 @@ struct LaunchView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Evenfold")
         .task {
-            // The app is ready underneath: fade straight away.
+            // Show the logo for 0.7 s (the app keeps loading underneath), then fade.
+            try? await Task.sleep(for: .milliseconds(700))
             withAnimation(.easeInOut(duration: 0.3)) {
                 isFadingOut = true
             } completion: {
