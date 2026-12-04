@@ -1,10 +1,9 @@
 import SwiftUI
 import SwiftData
 
-/// Settings (a sheet opened from the gear on Today): Appearance, Daily Fold, News and About.
+/// Settings (a sheet opened from the gear on Today): Daily Fold, News and About.
 struct SettingsView: View {
     /// Dark, Light or System. Saved between launches and applied by `RootView`.
-    @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .dark
     /// The same saved country Today uses, so both stay in sync.
     @AppStorage("selectedCountryCode") private var selectedCountryCode = Country.defaultCountry.code
     /// Whether the Daily Fold notification is on.
@@ -32,7 +31,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                appearanceSection
                 dailyFoldSection
                 newsSection
                 aboutSection
@@ -135,36 +133,6 @@ struct SettingsView: View {
         try? modelContext.save()
     }
     #endif
-
-    // MARK: - Appearance
-
-    /// Dark / Light / System, with a checkmark on the chosen one.
-    private var appearanceSection: some View {
-        Section {
-            ForEach(AppearanceMode.allCases) { mode in
-                Button {
-                    appearanceMode = mode
-                } label: {
-                    HStack {
-                        Text(mode.title)
-                            .foregroundStyle(EvenfoldTheme.textPrimary)
-                        Spacer()
-                        if mode == appearanceMode {
-                            Image(systemName: "checkmark")
-                                .fontWeight(.semibold)
-                                .foregroundStyle(EvenfoldTheme.textPrimary)
-                        }
-                    }
-                }
-                .accessibilityAddTraits(mode == appearanceMode ? .isSelected : [])
-            }
-        } header: {
-            Text("Appearance")
-        } footer: {
-            Text("System follows your iPhone's Light or Dark setting.")
-        }
-        .listRowBackground(EvenfoldTheme.card)
-    }
 
     // MARK: - Daily Fold
 

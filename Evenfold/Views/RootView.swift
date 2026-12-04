@@ -6,8 +6,6 @@ import SwiftData
 struct RootView: View {
     /// `false` until the welcome screens are finished. Saved on the device, so they only show once.
     @AppStorage("hasFinishedOnboarding") private var hasFinishedOnboarding = false
-    /// Dark, Light or System, chosen in Settings (Dark by default). Saved between launches.
-    @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .dark
     /// True while the launch animation is playing, on top of the app.
     @State private var showsLaunch = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -50,49 +48,8 @@ struct RootView: View {
             let code = UserDefaults.standard.string(forKey: "selectedCountryCode") ?? Country.defaultCountry.code
             await CombinedNewsService().prefetchHeadlines(for: Country.with(code: code))
         }
-        // Applies Dark / Light / System to the whole window: tabs, sheets and Safari too.
-        #if os(iOS)
-        .background(WindowAppearance(mode: appearanceMode))
-        #else
-        .preferredColorScheme(appearanceMode.colorScheme)
-        #endif
     }
 }
-
-#if os(iOS)
-/// An invisible helper that sets the window's light or dark style.
-/// (`.preferredColorScheme` doesn't reliably switch back to "System",
-/// so the window's own style is set instead, the same way UIKit does it.)
-private struct WindowAppearance: UIViewRepresentable {
-    let mode: AppearanceMode
-
-    func makeUIView(context: Context) -> StyleView {
-        StyleView()
-    }
-
-    // Runs every time `mode` changes.
-    func updateUIView(_ view: StyleView, context: Context) {
-        view.style = switch mode {
-        case .dark: .dark
-        case .light: .light
-        case .system: .unspecified // "unspecified" means follow the iPhone's setting
-        }
-    }
-
-    /// A tiny UIKit view that passes its style on to its window.
-    final class StyleView: UIView {
-        var style: UIUserInterfaceStyle = .unspecified {
-            didSet { window?.overrideUserInterfaceStyle = style }
-        }
-
-        // Runs once the view is on screen, so `window` is ready.
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            window?.overrideUserInterfaceStyle = style
-        }
-    }
-}
-#endif
 
 #Preview("Root") {
     RootView()
