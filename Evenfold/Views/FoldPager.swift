@@ -40,8 +40,9 @@ struct FoldPager: View {
                     article: stories[index],
                     // Stories reached by moving on unfold straight away, so the Fold is ready to read.
                     startsUnfolding: index == startIndex ? firstStartsUnfolding : true,
-                    // …but stay at the top of the page, so the next story's headline is what you see first.
-                    scrollsToFold: index == startIndex,
+                    // …but every story (including the Daily Fold card's) opens at the top of the page,
+                    // so its headline is the first thing you see. The Fold still starts underneath.
+                    scrollsToFold: false,
                     upNext: upNext,
                     onNext: goToNext
                 )
