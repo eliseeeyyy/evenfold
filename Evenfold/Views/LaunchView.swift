@@ -1,38 +1,46 @@
 import SwiftUI
 
-/// The short animation shown when the app opens:
-/// the Evenfold mark and name fade in on black, then the app appears.
+/// Shown for a moment when the app opens. It looks exactly like the system launch screen
+/// (the "LaunchLogo" image at its natural size, centred on the whole screen, on the
+/// "LaunchBackground" colour), so there's no jump when the app takes over.
+/// As soon as the app is ready underneath, it fades out (0.3 s) into Today. No extra waiting.
 struct LaunchView: View {
-    /// Called when the animation is done, so the app can be shown.
+    /// Called when the fade-out is done, so the app can remove this view.
     var onFinish: () -> Void
 
-    /// True once the mark and name have faded in.
-    @State private var isShowing = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// True once the fade-out has started.
+    @State private var isFadingOut = false
 
     var body: some View {
-        VStack(spacing: EvenfoldTheme.gapMedium) {
-            EvenfoldMark(size: 56)
-            Text("Evenfold")
-                .font(EvenfoldTheme.Fonts.title)
-                .foregroundStyle(EvenfoldTheme.textPrimary)
+        ZStack {
+            Color("LaunchBackground")
+            // The image's natural size (no resizing), like the system launch screen.
+            Image("LaunchLogo")
         }
-        .opacity(isShowing ? 1 : 0)
-        // Rises slightly as it fades in (no movement with Reduce Motion).
-        .offset(y: isShowing || reduceMotion ? 0 : EvenfoldTheme.gapSmall)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .evenfoldScreen()
+        // Centred on the whole screen: the system launch screen ignores the safe areas too.
+        .ignoresSafeArea()
+        // The system launch screen uses the iPhone's own Light/Dark setting, not Evenfold's
+        // Dark/Light choice, so the colours here are worked out the same way.
+        .environment(\.colorScheme, Self.systemColorScheme)
+        .opacity(isFadingOut ? 0 : 1)
         // VoiceOver reads it as one item: "Evenfold".
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Evenfold")
         .task {
-            withAnimation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion)) {
-                isShowing = true
+            // The app is ready underneath: fade straight away.
+            withAnimation(.easeInOut(duration: 0.3)) {
+                isFadingOut = true
+            } completion: {
+                onFinish()
             }
-            // A short pause so the name can be seen.
-            try? await Task.sleep(for: .milliseconds(reduceMotion ? 600 : 900))
-            onFinish()
         }
+    }
+
+    /// The iPhone's own Light/Dark setting. The window's Light/Dark style is changed by
+    /// Evenfold's Appearance setting, but the scene's isn't, so it's read from the scene.
+    private static var systemColorScheme: ColorScheme {
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        return scene?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
     }
 }
 
