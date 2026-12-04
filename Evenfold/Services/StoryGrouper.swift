@@ -17,10 +17,11 @@ enum StoryGrouper {
     /// How many key words (after leaving out common news words) count as "sharing key words".
     nonisolated static let minimumSharedWords = 3
     /// Only stories from the last 48 hours are compared.
-    private static let maxAge: TimeInterval = 48 * 60 * 60
+    nonisolated private static let maxAge: TimeInterval = 48 * 60 * 60
 
     /// Stories whose matching is printed in the "[Match]" log (DEBUG only): today's top 3.
-    static var storiesToLog: Set<String> = []
+    /// Only read by that debug log, so it's fine to read away from the main thread.
+    nonisolated(unsafe) static var storiesToLog: Set<String> = []
 
     /// Returns the article plus other articles about the same story (no repeats).
     /// The tapped article always comes first.
@@ -54,8 +55,11 @@ enum StoryGrouper {
     }
 
     /// The candidates that are about the same story as the article, each once (see `matches`).
+    /// Runs away from the main thread (`@concurrent`): it compares hundreds of stories, and doing
+    /// that on the main thread made Today pause while scrolling.
     /// - Parameter log: Print every candidate's shared key words, score and verdict ("[Match]", DEBUG only).
-    static func sameStory(as article: Article, in candidates: [Article], log: Bool = false) async -> [Article] {
+    @concurrent
+    nonisolated static func sameStory(as article: Article, in candidates: [Article], log: Bool = false) async -> [Article] {
         let oldest = Date.now.addingTimeInterval(-maxAge)
         var seenIDs: Set<String> = [article.id]
         let recent = candidates.filter { candidate in

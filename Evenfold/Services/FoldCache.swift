@@ -25,6 +25,28 @@ struct FoldCache {
         return (try? context.fetch(descriptor))?.first?.story
     }
 
+    /// The newest saved Fold for each of these articles, found with ONE search instead of one per
+    /// article (Today asks for ~50 stories at a time, often while you scroll).
+    /// Only Folds from the last 7 days are looked at: Today's stories are at most 2 days old.
+    func stories(containing articleIDs: Set<String>) -> [String: FoldStory] {
+        let since = Date.now.addingTimeInterval(-7 * 24 * 60 * 60)
+        let descriptor = FetchDescriptor<SavedFold>(
+            predicate: #Predicate { $0.savedAt >= since },
+            // The newest first, so a Fold that was made again replaces the old one.
+            sortBy: [SortDescriptor(\.savedAt, order: .reverse)]
+        )
+        var found: [String: FoldStory] = [:]
+        for saved in (try? context.fetch(descriptor)) ?? [] {
+            // This Fold's articles that were asked for and don't have a (newer) Fold yet.
+            let ids = saved.articleIDsText.split(separator: "|").map(String.init)
+                .filter { articleIDs.contains($0) && found[$0] == nil }
+            // Only read the Fold's JSON when it's actually needed.
+            guard !ids.isEmpty, let story = saved.story else { continue }
+            for id in ids { found[id] = story }
+        }
+        return found
+    }
+
     /// Saves a new Fold.
     func save(_ story: FoldStory, articleIDs: [String]) {
         do {

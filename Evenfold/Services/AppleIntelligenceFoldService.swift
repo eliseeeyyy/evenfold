@@ -31,6 +31,16 @@ struct AppleIntelligenceFoldService: FoldService {
         try await newsService.fetchTopHeadlines(for: country, topic: .all)
     }
 
+    /// All saved Folds for these articles, found with one search (see `FoldCache.stories(containing:)`).
+    func savedFolds(for articles: [Article]) -> [String: FoldStory] {
+        cache.stories(containing: Set(articles.map(\.id))).filter { _, story in isUpToDate(story) }
+    }
+
+    /// False for an older Fold written without sides: it's made again once (see `savedFold(for:)`).
+    private func isUpToDate(_ story: FoldStory) -> Bool {
+        story.hasBothSides || story.isFromUserText || story.sidesChecked == true
+    }
+
     func savedFold(for article: Article) -> FoldStory? {
         guard let story = cache.story(containing: article.id) else { return nil }
         // An older Fold written without sides is made again once: its outlets weren't chosen

@@ -259,13 +259,8 @@ final class NewsViewModel {
     /// Looks up which stories on screen already have a saved Fold
     /// (e.g. after coming back from unfolding one).
     func refreshFoldedStories() {
-        var found: [String: FoldStory] = [:]
-        for article in articles {
-            if let story = FoldCoordinator.shared.savedFold(for: article) {
-                found[article.id] = story
-            }
-        }
-        foldedStories = found
+        // One search for all of them (this runs often, e.g. each time another feed arrives).
+        foldedStories = FoldCoordinator.shared.savedFolds(for: articles)
     }
 
     /// Combines country and topic into one value, e.g. "de-politics".

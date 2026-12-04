@@ -59,6 +59,11 @@ final class FoldCoordinator {
         service.savedFold(for: article)
     }
 
+    /// Folds made earlier for any of these articles, by article ID, in one search.
+    func savedFolds(for articles: [Article]) -> [String: FoldStory] {
+        service.savedFolds(for: articles)
+    }
+
     /// Pre-folds the top few stories in the background, ONE AT A TIME (never all at once).
     /// Finished Folds are saved, so Unfold on these stories is instant later.
     /// Failures are ignored: tapping Unfold simply tries again.

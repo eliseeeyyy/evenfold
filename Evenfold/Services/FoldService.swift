@@ -3,6 +3,17 @@ import Foundation
 /// Anything that can list today's headlines and fold one into a Fold card.
 /// The views only talk to this protocol, so the real service and the mock
 /// can be swapped without changing any view code.
+extension FoldService {
+    /// By default, looks each article up on its own (`AppleIntelligenceFoldService` does it in one search).
+    func savedFolds(for articles: [Article]) -> [String: FoldStory] {
+        var found: [String: FoldStory] = [:]
+        for article in articles {
+            if let story = savedFold(for: article) { found[article.id] = story }
+        }
+        return found
+    }
+}
+
 protocol FoldService {
     /// A friendly message if stories can't be folded on this device, or `nil` if they can.
     var unavailableReason: String? { get }
@@ -12,6 +23,9 @@ protocol FoldService {
 
     /// A Fold made earlier for this article, if there is one.
     func savedFold(for article: Article) -> FoldStory?
+
+    /// Folds made earlier for any of these articles, by article ID.
+    func savedFolds(for articles: [Article]) -> [String: FoldStory]
 
     /// Finds other outlets covering the same story and folds it.
     /// Throws a `FoldError` (with a friendly message) if it can't.
