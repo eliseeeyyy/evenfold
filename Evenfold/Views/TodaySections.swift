@@ -109,11 +109,12 @@ struct TimeSectionsView<Row: View>: View {
             if groups.isEmpty {
                 emptyState
             } else {
-                VStack(alignment: .leading, spacing: EvenfoldTheme.gapLarge) {
+                // Lazy: sections and their rows are only built as they scroll into view.
+                LazyVStack(alignment: .leading, spacing: EvenfoldTheme.gapLarge) {
                     ForEach(groups, id: \.section) { group in
                         VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
                             TimeSectionHeader(section: group.section)
-                            CardGroup(cornerRadius: 22) {
+                            CardGroup(cornerRadius: 22, isLazy: true) {
                                 ForEach(group.articles) { article in
                                     row(article, group.section.isDimmed)
                                 }

@@ -87,25 +87,36 @@ struct CardGroup<Content: View>: View {
     var cornerRadius: CGFloat = EvenfoldTheme.cornerCard
     /// The rows' colour (the card colour unless asked otherwise, e.g. inside another card).
     var background: Color = EvenfoldTheme.card
+    /// True for long lists (like Today's): rows are only built as they scroll into view,
+    /// which keeps scrolling smooth. Short groups don't need it.
+    var isLazy = false
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Goes through each row, adding a separator under all but the last.
-            Group(subviews: content) { rows in
-                ForEach(rows) { row in
-                    row
-                    if row.id != rows.last?.id {
-                        Rectangle()
-                            .fill(EvenfoldTheme.separator)
-                            .frame(height: 0.5)
-                            .padding(.leading, EvenfoldTheme.cardPadding)
-                    }
-                }
+        Group {
+            if isLazy {
+                LazyVStack(spacing: 0) { rowsWithSeparators }
+            } else {
+                VStack(spacing: 0) { rowsWithSeparators }
             }
         }
         .background(background, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    /// Each row, with a separator under all but the last.
+    private var rowsWithSeparators: some View {
+        Group(subviews: content) { rows in
+            ForEach(rows) { row in
+                row
+                if row.id != rows.last?.id {
+                    Rectangle()
+                        .fill(EvenfoldTheme.separator)
+                        .frame(height: 0.5)
+                        .padding(.leading, EvenfoldTheme.cardPadding)
+                }
+            }
+        }
     }
 }
 
