@@ -59,7 +59,8 @@ struct StoryRow: View {
                     TimeLabel(date: publishedAt, isEstimated: isTimeEstimated)
                 }
                 if let imageURL {
-                    NewsImage(url: imageURL)
+                    // The normal-size photo: plenty for a small square, and much lighter to scroll.
+                    NewsImage(url: imageURL, isThumbnail: true)
                         .frame(width: thumbnailSize, height: thumbnailSize)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 } else if showsChevron {

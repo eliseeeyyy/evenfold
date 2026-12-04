@@ -4,13 +4,16 @@ import SwiftUI
 /// While it loads, if it fails, or if there's no photo, a quiet grey box with a newspaper symbol shows instead.
 /// Photos are shown in full colour (see `EvenfoldTheme.photosInBlackAndWhite`).
 ///
-/// It always asks for the sharpest version of the photo the outlet has (see `HighResImage`).
-/// If that bigger version doesn't load, it falls back to the original address.
+/// Big photos ask for the sharpest version the outlet has (see `HighResImage`); if that
+/// doesn't load, they fall back to the original address. Small thumbnails (`isThumbnail`) use the
+/// outlet's normal photo, so scrolling a list never downloads and shrinks huge images.
 struct NewsImage: View {
     let url: URL?
+    /// True for small photos, like the square on a story row.
+    var isThumbnail = false
 
     var body: some View {
-        let sharpURL = HighResImage.url(for: url)
+        let sharpURL = isThumbnail ? url : HighResImage.url(for: url)
         // `Color.clear` decides the size; the photo is drawn on top of it,
         // so the photo can never grow bigger than its box.
         Color.clear
