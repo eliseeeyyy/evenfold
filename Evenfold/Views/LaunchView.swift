@@ -10,6 +10,8 @@ struct LaunchView: View {
 
     /// True once the fade-out has started.
     @State private var isFadingOut = false
+    /// Dark, Light or System, from Evenfold's Settings: the loading page uses the same look as the app.
+    @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .dark
 
     var body: some View {
         ZStack {
@@ -19,9 +21,9 @@ struct LaunchView: View {
         }
         // Centred on the whole screen: the system launch screen ignores the safe areas too.
         .ignoresSafeArea()
-        // The system launch screen uses the iPhone's own Light/Dark setting, not Evenfold's
-        // Dark/Light choice, so the colours here are worked out the same way.
-        .environment(\.colorScheme, Self.systemColorScheme)
+        // Light: white with the dark logo. Dark: black with the white logo.
+        // Follows Evenfold's Appearance setting ("System" follows the iPhone's).
+        .environment(\.colorScheme, appearanceMode.colorScheme ?? Self.systemColorScheme)
         .opacity(isFadingOut ? 0 : 1)
         // VoiceOver reads it as one item: "Evenfold".
         .accessibilityElement(children: .ignore)
@@ -37,8 +39,8 @@ struct LaunchView: View {
         }
     }
 
-    /// The iPhone's own Light/Dark setting. The window's Light/Dark style is changed by
-    /// Evenfold's Appearance setting, but the scene's isn't, so it's read from the scene.
+    /// The iPhone's own Light/Dark setting (for "System"). The window's Light/Dark style is
+    /// changed by Evenfold's Appearance setting, but the scene's isn't, so it's read from the scene.
     private static var systemColorScheme: ColorScheme {
         let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
         return scene?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
