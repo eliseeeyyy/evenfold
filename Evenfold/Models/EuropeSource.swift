@@ -26,7 +26,8 @@ nonisolated struct EuropeSource: Codable, Hashable {
 }
 
 /// Looks up the outlets in `EuropeSources.json`, which ships inside the app.
-enum EuropeSourceDirectory {
+/// Only reads a file that never changes, so it can be used from any thread.
+nonisolated enum EuropeSourceDirectory {
 
     /// Every outlet in the file, loaded once the first time it's needed.
     static let all: [EuropeSource] = {

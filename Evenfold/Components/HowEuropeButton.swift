@@ -40,6 +40,10 @@ struct HowEuropeButton: View {
         .accessibilityHint("Shows how outlets in other European countries frame this story")
         .animation(EvenfoldTheme.Motion.standard, value: europeCheck)
         .task(id: story.id) {
+            // Wait until the page has settled (e.g. after sliding to the next story), so the
+            // check never competes with the animation. Leaving the page before then skips it.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             europeCheck = await EuropeCoverageFinder().quickCheck(for: story)
         }
         .sheet(isPresented: $showsEurope) {

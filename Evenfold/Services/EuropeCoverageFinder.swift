@@ -97,12 +97,12 @@ struct EuropeCoverageFinder {
     static let enoughOtherCountries = 2
     /// Cross-country matching (looser than for one country's outlets, which word stories differently):
     /// similar meaning plus a shared name, or very similar meaning on its own.
-    static let similarityWithName = 0.5
-    static let similarityAlone = 0.7
+    nonisolated static let similarityWithName = 0.5
+    nonisolated static let similarityAlone = 0.7
     /// The most articles kept for each country.
-    static let maxArticlesPerCountry = 2
+    nonisolated static let maxArticlesPerCountry = 2
     /// Only articles from the last 72 hours count.
-    static let maxArticleAge: TimeInterval = 72 * 60 * 60
+    nonisolated static let maxArticleAge: TimeInterval = 72 * 60 * 60
 
     /// Finished results, kept for 6 hours per story so the same work isn't repeated.
     /// (Only results with coverage are kept, so a story can still be found once other countries pick it up.)
@@ -131,7 +131,7 @@ struct EuropeCoverageFinder {
     /// If no other country covers the story itself, it checks the wider topic instead.
     func quickCheck(for story: FoldStory) async -> EuropeQuickCheck {
         let feedStories = await feedArticles()
-        let exact = await sameStoryGroups(for: story, in: feedStories).map(\.code).filter { $0 != story.country.code }
+        let exact = await Self.sameStoryGroups(for: story, in: feedStories).map(\.code).filter { $0 != story.country.code }
         if !exact.isEmpty {
             return EuropeQuickCheck(countries: exact, isWiderTopic: false)
         }
@@ -249,13 +249,13 @@ struct EuropeCoverageFinder {
     /// The RSS feeds first; if they find fewer than 2 other countries, NewsData is searched once.
     func coverage(for story: FoldStory, terms: [String]) async -> [(code: String, articles: [Article])] {
         var found = await feedArticles()
-        var groups = await sameStoryGroups(for: story, in: found, log: true)
+        var groups = await Self.sameStoryGroups(for: story, in: found, log: true)
 
         let otherCount = groups.filter { $0.code != story.country.code }.count
         if otherCount < Self.enoughOtherCountries {
             let names = Self.names(in: Self.text(of: story))
             found += await newsDataArticles(for: Array(names.map(\.capitalized)) + terms, cacheKey: story.id)
-            groups = await sameStoryGroups(for: story, in: found)
+            groups = await Self.sameStoryGroups(for: story, in: found)
             europeLog("with NewsData: \(groups.map(\.code))")
         }
         return groups
@@ -323,8 +323,11 @@ struct EuropeCoverageFinder {
     /// - its meaning is similar (at least 0.5) AND it shares an important name with the story
     ///   (a person, organisation or place, e.g. "Burnham"), OR
     /// - its meaning is very similar (at least 0.7) on its own.
+    /// Runs away from the main thread (`@concurrent`): it reads names in hundreds of articles,
+    /// which froze the screen when a story page opened.
     /// - Parameter log: Print what was checked and the closest misses ("[Europe]", DEBUG only).
-    func sameStoryGroups(for story: FoldStory, in articles: [Article], log: Bool = false) async -> [(code: String, articles: [Article])] {
+    @concurrent
+    nonisolated static func sameStoryGroups(for story: FoldStory, in articles: [Article], log: Bool = false) async -> [(code: String, articles: [Article])] {
         let candidates = Self.recentFromOurOutlets(articles)
         let storyArticle = Article(
             id: "story-" + story.id, title: story.headline, summary: story.facts.joined(separator: " "),
@@ -372,7 +375,7 @@ struct EuropeCoverageFinder {
 
     /// Articles from the last 72 hours from outlets in `EuropeSources.json`, each with its country.
     /// The same story can come from both a feed and NewsData: it's kept once.
-    private static func recentFromOurOutlets(_ articles: [Article]) -> [(article: Article, country: String)] {
+    nonisolated private static func recentFromOurOutlets(_ articles: [Article]) -> [(article: Article, country: String)] {
         let cutoff = Date.now.addingTimeInterval(-maxArticleAge)
         var seenLinks = Set<String>()
         var seenTitles = Set<String>()
@@ -390,7 +393,7 @@ struct EuropeCoverageFinder {
     }
 
     /// Up to 2 articles per country (closest first, then newest), countries with the most articles first.
-    private static func bestPerCountry(_ byCountry: [String: [(article: Article, score: Double)]]) -> [(code: String, articles: [Article])] {
+    nonisolated private static func bestPerCountry(_ byCountry: [String: [(article: Article, score: Double)]]) -> [(code: String, articles: [Article])] {
         let countryOrder = EuropeSourceDirectory.countryCodes
         return byCountry
             .map { code, scored in
@@ -408,7 +411,7 @@ struct EuropeCoverageFinder {
     }
 
     /// The story's headline and facts as one text.
-    private static func text(of story: FoldStory) -> String {
+    nonisolated private static func text(of story: FoldStory) -> String {
         story.headline + ". " + story.facts.joined(separator: " ")
     }
 
@@ -453,7 +456,7 @@ struct EuropeCoverageFinder {
 
     /// Names that appear in nearly every story from a country, so sharing them proves nothing:
     /// the country itself (e.g. "uk", "britain") and Europe.
-    private static func everyStoryNames(for country: Country) -> Set<String> {
+    nonisolated private static func everyStoryNames(for country: Country) -> Set<String> {
         var names: Set<String> = ["europe", "eu", "european union", country.name.lowercased()]
         if country.code == "gb" {
             names.formUnion(["uk", "britain", "british", "great britain", "england", "english", "united", "kingdom", "united kingdom"])
