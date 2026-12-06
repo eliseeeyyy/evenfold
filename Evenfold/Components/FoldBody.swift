@@ -17,7 +17,7 @@ enum FoldSideChoice: CaseIterable, Hashable {
 /// the facts everyone agrees on (numbered), the slidable fold, the sources, then
 /// (if there are any) "Words they used" and "Where do you stand?".
 /// The facts use the reading settings from the "Aa" sheet (see `ReadingSettings`).
-/// `accessory` is shown after the sources (e.g. the "Explain Simply" button).
+/// `accessory` is shown right under "How Europe sees it", as a pair (e.g. the "Explain Simply" button).
 struct FoldBody<Accessory: View>: View {
     let story: FoldStory
     /// Show the "Deep dive · 5 updates" capsule when this story is part of a Deep dive
@@ -71,8 +71,12 @@ struct FoldBody<Accessory: View>: View {
                 }
             }
 
-            // On every Fold, between the facts/sides and the sources.
-            HowEuropeButton(story: story)
+            // On every Fold, between the facts/sides and the sources: "How Europe sees it",
+            // with the screen's extra button (e.g. "Explain Simply") right under it as a pair.
+            VStack(spacing: 10) {
+                HowEuropeButton(story: story)
+                accessory
+            }
 
             if story.hasBothSides {
                 sourcesSection
@@ -88,8 +92,6 @@ struct FoldBody<Accessory: View>: View {
                     sourcesSection
                 }
             }
-
-            accessory
 
             // Only shown when there's at least one word pair (and real sides to compare).
             if story.hasBothSides && !story.wordPairs.isEmpty {

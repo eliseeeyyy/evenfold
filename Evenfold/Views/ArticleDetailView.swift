@@ -339,10 +339,7 @@ struct ArticleDetailView: View {
         VStack(alignment: .leading, spacing: EvenfoldTheme.gapSection) {
             switch foldModel.state {
             case .notFolded:
-                VStack(spacing: EvenfoldTheme.gapLarge) {
-                    unfoldButton
-                    explainButton
-                }
+                unfoldButton
 
             case .folding:
                 FoldingPlaceholder()
@@ -352,7 +349,7 @@ struct ArticleDetailView: View {
                 FoldPreviewCard(article: article, preview: preview)
 
             case .folded(let story):
-                // "Explain Simply" sits straight under the slidable fold.
+                // "Explain Simply" sits right under "How Europe sees it".
                 FoldBody(story: story) {
                     explainButton
                 }
@@ -382,8 +379,6 @@ struct ArticleDetailView: View {
                         }
                         .buttonStyle(.glass)
                     }
-
-                    explainButton
                 }
             }
 
@@ -391,7 +386,13 @@ struct ArticleDetailView: View {
             // and Sources lists this story's own article.
             // (The finished Fold shows both itself, with every outlet's article in Sources.)
             if !isFolded {
-                HowEuropeButton(story: articleStory)
+                // "Explain Simply" right under "How Europe sees it", as a pair (only where it was offered before).
+                VStack(spacing: 10) {
+                    HowEuropeButton(story: articleStory)
+                    if showsExplainBeforeFold {
+                        explainButton
+                    }
+                }
                 SourcesSection(sources: [Source(name: article.sourceName, url: article.articleURL, title: article.title)])
             }
         }
@@ -433,9 +434,22 @@ struct ArticleDetailView: View {
         } label: {
             Label("Explain Simply", systemImage: "sparkles")
                 .font(EvenfoldTheme.Fonts.button)
-                .frame(maxWidth: .infinity, minHeight: 36)
+                // The same size as "How Europe sees it" above it, so they look like a pair.
+                .frame(maxWidth: .infinity, minHeight: pairButtonHeight)
         }
         .buttonStyle(.glass)
+    }
+
+    /// The height of "How Europe sees it" and "Explain Simply", growing with the text size.
+    @ScaledMetric(relativeTo: .headline) private var pairButtonHeight: CGFloat = 52
+
+    /// Before the Fold is ready, "Explain Simply" is offered next to the Unfold button
+    /// or after an error, just as before (not while the Fold is being written).
+    private var showsExplainBeforeFold: Bool {
+        switch foldModel.state {
+        case .notFolded, .failed: true
+        case .folding, .streaming, .folded: false
+        }
     }
 
     /// Starts making the Fold, in the article's own country.

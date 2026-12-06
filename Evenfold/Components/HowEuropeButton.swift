@@ -13,6 +13,8 @@ struct HowEuropeButton: View {
     @State private var showsPlus = false
     /// Other countries whose outlets cover this story (or its wider topic). `nil` while checking.
     @State private var europeCheck: EuropeQuickCheck?
+    /// The same height as "Explain Simply" under it, growing with the text size.
+    @ScaledMetric(relativeTo: .headline) private var buttonHeight: CGFloat = 52
 
     var body: some View {
         Button {
@@ -33,8 +35,7 @@ struct HowEuropeButton: View {
                     .foregroundStyle(EvenfoldTheme.textSecondary)
                     .contentTransition(.opacity)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.vertical, EvenfoldTheme.gapTiny)
+            .frame(maxWidth: .infinity, minHeight: buttonHeight)
         }
         .buttonStyle(.glass)
         .accessibilityHint("Shows how outlets in other European countries frame this story")
