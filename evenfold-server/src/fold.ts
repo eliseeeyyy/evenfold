@@ -3,8 +3,11 @@
 // 1. Tidy the articles: no HTML, and cut-off descriptions are left out (see check.ts).
 // 2. Ask Claude for the Fold as JSON in a fixed shape (structured outputs: the API makes sure
 //    the answer matches the schema below, so it can always be read).
-// 3. Check it with the app's rules. If something's wrong, ask once more, saying what was wrong.
+// 3. If Claude says the articles are about related but different events, it names the main
+//    event and the outlets that cover it, and the Fold is written again from only those outlets.
+// 4. Check it with the app's rules. If something's wrong, ask once more, saying what was wrong.
 //    If it's still wrong, the group is skipped (and remembered, so it isn't tried every 15 minutes).
+// Claude asks at most twice per group.
 import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
@@ -20,7 +23,9 @@ const Side = z.object({
 });
 
 const FoldAnswer = z.object({
-  isSameEvent: z.boolean().describe("True only if every article is about the same news event"),
+  isSameEvent: z.boolean().describe("True only if every article reports the same specific event"),
+  mainEvent: z.string().describe("The one event most of the articles report, in a few words"),
+  mainEventOutlets: z.array(z.string()).describe("The outlets whose articles report the main event, names copied exactly"),
   neutralHeadline: z.string().describe("What happened, in plain neutral words, under 12 words"),
   inShort: z.string().describe("One neutral sentence under 25 words that sums up the story"),
   category: z.enum(["Politics", "Economy", "Society", "Climate", "Health", "Justice", "World", "Technology", "Sport", "Culture"]),
@@ -78,7 +83,12 @@ outlets on both sides, leave the list empty.
 - hardTerms: up to 4 words or short phrases from your briefing that a 15-year-old might not know, \
 for example "coalition" or "referendum", each with a one-sentence neutral meaning.
 - isInternational: true if the story is mainly about events outside the outlets' country.
-- isSameEvent: false if the articles are not all about the same news event.
+- isSameEvent: true only if every article reports the same specific event: the same incident, \
+announcement, decision or speech. Related events on the same topic are different events. For example, \
+a record number of Channel crossings and a child's death during one crossing are two events, unless an \
+article reports both. If not every article reports the same event, set isSameEvent to false.
+- mainEvent: the one event most of the articles report. mainEventOutlets: the outlets whose articles \
+report that main event (an article that also mentions other events still counts), names copied exactly.
 - Always write in English.`;
 
 // MARK: - The articles
@@ -111,20 +121,18 @@ function articlesFor(group: StoryGroup) {
 // MARK: - Making the Fold
 
 export type FoldResult =
-  | { ok: true; fold: CheckedFold; inputTokens: number; outputTokens: number }
+  | { ok: true; fold: CheckedFold; outlets: string[]; inputTokens: number; outputTokens: number }
   | { ok: false; reason: string; inputTokens: number; outputTokens: number };
 
-/**
- * Asks Claude for a Fold of this group, checks it, and asks once more if needed.
- * Throws `DailyCapReached` (from `ask`) when the day's requests are used up.
- */
-export async function makeFold(client: Anthropic, db: D1Database, country: string, group: StoryGroup): Promise<FoldResult> {
-  const articles = articlesFor(group);
+/** How much Claude thinks first: "low" for normal Folds, "medium" for each country's Daily Fold. */
+export type Effort = "low" | "medium";
+
+/** The question for Claude: the articles, and which outlets are on each side. */
+function promptFor(country: string, articles: ReturnType<typeof articlesFor>) {
   const leftOutlets = articles.filter((article) => sideOf(article.lean) === "left").map((article) => article.outlet);
   const rightOutlets = articles.filter((article) => sideOf(article.lean) === "right").map((article) => article.outlet);
   const hasBothSides = leftOutlets.length > 0 && rightOutlets.length > 0;
-
-  const prompt =
+  const text =
     `Country of these outlets: ${country.toUpperCase()}\n\n` +
     articles
       .map((article) =>
@@ -141,32 +149,53 @@ export async function makeFold(client: Anthropic, db: D1Database, country: strin
     (hasBothSides
       ? `Left-leaning outlets (sideA): ${leftOutlets.join(", ")}. Right-leaning outlets (sideB): ${rightOutlets.join(", ")}.`
       : "There are no outlets on both sides: set sideA and sideB to null and leave wordsTheyUsed empty.");
+  return { text, leftOutlets, rightOutlets, hasBothSides };
+}
 
-  // What Claude must not copy from: every headline and description it was given.
-  const sourceTexts = articles.flatMap((article) => [article.headline, article.description ?? ""]);
+/**
+ * Asks Claude for a Fold of this group, checks it, and asks once more if needed: either with
+ * only the outlets covering the main event (if the articles mix events), or saying what was wrong.
+ * Throws `DailyCapReached` (from `ask`) when the day's requests are used up.
+ */
+export async function makeFold(
+  client: Anthropic,
+  db: D1Database,
+  country: string,
+  group: StoryGroup,
+  effort: Effort = "low",
+): Promise<FoldResult> {
+  let articles: ReturnType<typeof articlesFor> = articlesFor(group);
+  let prompt: ReturnType<typeof promptFor> = promptFor(country, articles);
   const label = `${country} "${group.stories[0].title.slice(0, 60)}"`;
   let inputTokens = 0;
   let outputTokens = 0;
   let problems: string[] = [];
+  /** Set when round 2 asks again with only the main event's outlets. */
+  let mainEventNote: string | null = null;
 
   for (let round = 1; round <= 2; round++) {
-    const content =
+    // What Claude must not copy from: every headline and description it was given.
+    const sourceTexts = articles.flatMap((article) => [article.headline, article.description ?? ""]);
+    const { leftOutlets, rightOutlets, hasBothSides } = prompt;
+    const content: string =
       round === 1
-        ? prompt
-        : `${prompt}\n\nYour previous answer had these problems:\n${problems.map((problem) => `- ${problem}`).join("\n")}\n` +
-          "Write the whole briefing again and fix them.";
+        ? prompt.text
+        : mainEventNote
+          ? `${prompt.text}\n\n${mainEventNote}`
+          : `${prompt.text}\n\nYour previous answer had these problems:\n${problems.map((problem) => `- ${problem}`).join("\n")}\n` +
+            "Write the whole briefing again and fix them.";
     const response = await ask(
       client,
       db,
       {
         model,
         max_tokens: 8000,
-        // Thinking is on by default for Haiku 5.5; "medium" keeps it brief, which suits a short briefing.
-        output_config: { effort: "medium", format: zodOutputFormat(FoldAnswer) },
+        // Haiku 5.5 thinks before answering; "low" keeps that short (cheaper), "medium" thinks more.
+        output_config: { effort, format: zodOutputFormat(FoldAnswer) },
         system: instructions,
         messages: [{ role: "user", content }],
       },
-      `${label} · round ${round}`,
+      `${label} · round ${round} · ${effort}`,
     );
     inputTokens += response.usage.input_tokens;
     outputTokens += response.usage.output_tokens;
@@ -180,15 +209,26 @@ export async function makeFold(client: Anthropic, db: D1Database, country: strin
       continue;
     }
     if (!answer.isSameEvent) {
-      // Asking again won't help: the group itself is mixed.
-      return { ok: false, reason: "the articles are about different events", inputTokens, outputTokens };
+      // Related but different events: keep only the outlets that report the main event, and ask again.
+      const keep = articles.filter((article) => answer.mainEventOutlets.includes(article.outlet));
+      const reason = `the articles mix events; main event: "${answer.mainEvent}", covered by ${keep.length} outlet(s)`;
+      if (round === 2 || keep.length < 2) {
+        return { ok: false, reason, inputTokens, outputTokens };
+      }
+      console.warn(`[Folds] ${label} · ${reason}: ${keep.map((article) => article.outlet).join(", ")}`);
+      articles = keep;
+      prompt = promptFor(country, articles);
+      mainEventNote = `Write the briefing only about this event: ${answer.mainEvent}.`;
+      continue;
     }
 
     const fold = tidied(answer, articles, hasBothSides, leftOutlets, rightOutlets);
     problems = problemsWith(fold, sourceTexts);
     if (problems.length === 0) {
-      return { ok: true, fold, inputTokens, outputTokens };
+      return { ok: true, fold, outlets: articles.map((article) => article.outlet), inputTokens, outputTokens };
     }
+    // A second round that was spent on the main event can't also fix these.
+    mainEventNote = null;
     console.warn(`[Folds] ${label} · round ${round} rejected: ${problems.join("; ")}`);
   }
   return { ok: false, reason: `failed the checks twice: ${problems.join("; ")}`, inputTokens, outputTokens };

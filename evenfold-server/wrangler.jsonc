@@ -24,6 +24,12 @@
     }
   ],
 
+  // Workers AI: a small model that turns headlines into "meaning" numbers (embeddings),
+  // so the server can tell whether two headlines are about the same event. The code reaches it as `env.AI`.
+  "ai": {
+    "binding": "AI"
+  },
+
   // Cloudflare's rate limiter: each IP address can make 60 requests a minute (more get "429 Too many requests").
   // The code reaches it as `env.RATE_LIMITER`. "namespace_id" is just a number that names this limiter.
   "ratelimits": [

@@ -1,9 +1,16 @@
-// Grouping stories about the same event, with the app's key-word rule (StoryGrouper.swift).
+// Grouping stories about the same event, like the app (StoryGrouper.swift).
 //
-// The app also compares meaning with Apple's on-device word embeddings. The server has no
-// such model, so it uses only the app's key-word rule, which is the app's own fallback for
-// phones without embeddings. It's stricter: it misses some differently-worded coverage,
-// but rarely puts two different stories together.
+// Two stories are the same event only if BOTH:
+// - they share at least 2 key words (common news words left out), and
+// - their headlines mean nearly the same thing: the "meaning similarity" of their embeddings
+//   (numbers from Workers AI's bge-small model, see embed.ts) is at least 0.75.
+// Key words alone put related but different events together (e.g. a record day of Channel
+// crossings and a girl's death during a crossing share up to 10 key words), and meaning alone
+// puts different events on the same topic together (two different AI stories score 0.82).
+// The 0.75 was tuned on a day of UK headlines: those two Channel stories score about 0.69,
+// while different outlets' headlines about one event mostly score 0.78 to 0.85.
+//
+// If Workers AI isn't available, it falls back to the app's stricter key-word-only rule.
 
 /** One saved story, as read from the database for grouping. */
 export interface GroupStory {
@@ -15,7 +22,14 @@ export interface GroupStory {
   description: string | null;
   link: string;
   publishedAt: number;
+  /** The headline's embedding (384 numbers), or `null` if Workers AI couldn't make one. */
+  embedding: number[] | null;
 }
+
+/** Shared key words needed (as well as similar meaning) for "same event". */
+const minimumSharedWords = 2;
+/** Meaning similarity needed (as well as shared key words) for "same event". */
+const minimumSimilarity = 0.75;
 
 /** Stories about the same event. The first story is the one the others were matched against. */
 export interface StoryGroup {
@@ -76,14 +90,39 @@ export function keywords(story: { title: string; description: string | null }): 
   return new Set(words);
 }
 
+/** How alike two embeddings are in meaning (cosine similarity): 1 is identical, around 0.5 is unrelated. */
+export function similarity(a: number[], b: number[]): number {
+  let dot = 0;
+  let lengthA = 0;
+  let lengthB = 0;
+  for (let index = 0; index < a.length; index++) {
+    dot += a[index] * b[index];
+    lengthA += a[index] * a[index];
+    lengthB += b[index] * b[index];
+  }
+  return dot / Math.sqrt(lengthA * lengthB || 1);
+}
+
+/** How many key words two stories share. */
+function sharedWords(first: Set<string>, second: Set<string>): number {
+  let shared = 0;
+  for (const word of first) if (second.has(word)) shared++;
+  return shared;
+}
+
+/** Same event: at least 2 shared key words AND similar meaning, or the key-word-only rule without embeddings. */
+function isSameEvent(first: { words: Set<string>; embedding: number[] | null }, second: { words: Set<string>; embedding: number[] | null }): boolean {
+  if (!first.embedding || !second.embedding) return isSameStory(first.words, second.words);
+  return sharedWords(first.words, second.words) >= minimumSharedWords && similarity(first.embedding, second.embedding) >= minimumSimilarity;
+}
+
 /**
  * The app's rule for "same story" without word meanings (`StoryGrouper.isSameStory`):
  * - at least 5 shared key words that make up at least 30% of the shorter list, or
  * - at least 3 shared key words that make up at least half of the shorter list.
  */
 export function isSameStory(first: Set<string>, second: Set<string>): boolean {
-  let shared = 0;
-  for (const word of first) if (second.has(word)) shared++;
+  const shared = sharedWords(first, second);
   const share = shared / Math.max(1, Math.min(first.size, second.size));
   return (shared >= 5 && share >= 0.3) || (shared >= 3 && share >= 0.5);
 }
@@ -95,14 +134,14 @@ export function isSameStory(first: Set<string>, second: Set<string>): boolean {
  */
 export function groupStories(stories: GroupStory[]): StoryGroup[] {
   const sorted = [...stories].sort((a, b) => b.publishedAt - a.publishedAt);
-  const groups: Array<{ seedWords: Set<string>; stories: GroupStory[] }> = [];
+  const groups: Array<{ seed: { words: Set<string>; embedding: number[] | null }; stories: GroupStory[] }> = [];
   for (const story of sorted) {
-    const words = keywords(story);
-    const group = groups.find((candidate) => isSameStory(candidate.seedWords, words));
+    const candidate = { words: keywords(story), embedding: story.embedding };
+    const group = groups.find((existing) => isSameEvent(existing.seed, candidate));
     if (group) {
       group.stories.push(story);
     } else {
-      groups.push({ seedWords: words, stories: [story] });
+      groups.push({ seed: candidate, stories: [story] });
     }
   }
   return groups.map(({ stories: members }) => ({
@@ -113,13 +152,14 @@ export function groupStories(stories: GroupStory[]): StoryGroup[] {
 }
 
 /**
- * The top groups for a country: most outlets first, then the newest.
- * A group needs at least one story from a feed used for headlines ("home" or "mixed"),
- * so a group made only of search-only feeds (often world news) isn't folded.
+ * The top groups for a country: most outlets first, then the newest. A group needs:
+ * - at least 2 different outlets (one outlet's story has nothing to compare), and
+ * - at least one story from a feed used for headlines ("home" or "mixed"),
+ *   so a group made only of search-only feeds (often world news) isn't folded.
  */
 export function topGroups(groups: StoryGroup[], limit: number): StoryGroup[] {
   return groups
-    .filter((group) => group.stories.some((story) => story.kind !== "searchOnly"))
+    .filter((group) => group.outlets.length >= 2 && group.stories.some((story) => story.kind !== "searchOnly"))
     .sort((a, b) => b.outlets.length - a.outlets.length || b.latestAt - a.latestAt)
     .slice(0, limit);
 }

@@ -99,8 +99,9 @@ export async function ask<Params extends Parameters<Anthropic["messages"]["parse
       );
       return response;
     } catch (error) {
-      // No connection (e.g. Cloudflare's limit on outgoing requests): Claude never saw it, so it isn't counted.
-      if (error instanceof Anthropic.APIConnectionError) await refundRequest(db);
+      // No connection (e.g. Cloudflare's limit on outgoing requests) or a wrong API key:
+      // Claude never worked on it, so it isn't counted.
+      if (error instanceof Anthropic.APIConnectionError || error instanceof Anthropic.AuthenticationError) await refundRequest(db);
       if (attempt === 1 && isTemporary(error)) {
         const wait = waitBeforeRetry(error);
         console.warn(`[Claude] ${label} · temporary error (${describe(error)}), trying once more in ${wait / 1000} s`);

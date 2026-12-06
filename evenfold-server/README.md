@@ -7,7 +7,8 @@ and from 06:00 UK time picks each country's Daily Fold. The app reads the result
 | File | What it does |
 |---|---|
 | `src/collect.ts` | Downloads and saves the news (step 1) |
-| `src/group.ts` | Groups stories about the same event (the app's key-word rule) |
+| `src/group.ts` | Groups stories about the same event: shared key words AND similar meaning |
+| `src/embed.ts` | Gets each headline's meaning numbers (embedding) from Workers AI, once |
 | `src/fold.ts` | Asks Claude for one Fold and checks it |
 | `src/check.ts` | The checks (the app's FactChecker rules) |
 | `src/claude.ts` | Talks to Claude: one retry, the 400-a-day cap, token logging |
