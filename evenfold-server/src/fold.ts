@@ -13,7 +13,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { appearsIn, cleanDescription, copiedRun, factProblem, sentenceProblem } from "./check";
 import { ask, model } from "./claude";
-import type { StoryGroup } from "./group";
+import { keywords, type StoryGroup } from "./group";
 
 // MARK: - The shape Claude answers in (the same fields as the app's Fold)
 
@@ -29,7 +29,7 @@ const FoldAnswer = z.object({
   neutralHeadline: z.string().describe("What happened, in plain neutral words, under 12 words"),
   inShort: z.string().describe("One neutral sentence under 25 words that sums up the story"),
   category: z.enum(["Politics", "Economy", "Society", "Climate", "Health", "Justice", "World", "Technology", "Sport", "Culture"]),
-  facts: z.array(z.string()).describe("2 to 4 complete, neutral sentences, each under 20 words"),
+  facts: z.array(z.string()).describe("1 to 4 complete, neutral sentences, each under 20 words, each saying something new"),
   sideA: Side.nullable().describe("How the left-leaning outlets frame it, or null"),
   sideB: Side.nullable().describe("How the right-leaning outlets frame it, or null"),
   wordsTheyUsed: z
@@ -64,7 +64,8 @@ Rules:
 no predictions, and no claims made by only one side. Never copy an outlet's headline.
 - inShort: one neutral sentence under 25 words that sums up the story.
 - Use only the information in the articles provided. Never invent facts, names, quotes or numbers.
-- facts: 2 to 4 facts. Only 2 facts is fine if there aren't 3 strong ones. Each fact is one complete, standalone sentence under 20 words, starting with a \
+- facts: 1 to 4 facts. Write only as many as the articles really support: 1 fact is fine if the articles \
+only support one real fact. Never rephrase the same fact twice; each fact must add something new. Each fact is one complete, standalone sentence under 20 words, starting with a \
 capital letter and ending with a full stop, in plain neutral words of your own. Never copy wording from \
 any outlet: never reuse 8 or more words in a row from an article.
 - Only include things that can be checked: who said or did what, and when. \
@@ -138,11 +139,30 @@ export type FoldResult =
  * The version of the instructions and checks. Folds made with an older version are remade once.
  * 1: first version. 2: effort "medium" for every Fold, and no facts about the coverage or plain background.
  * 3: no vague facts ("made comments about…"), and the mixed-event check below.
+ * 4: 1 fact is allowed, and facts that repeat an earlier one are dropped.
  */
-export const promptVersion = 3;
+export const promptVersion = 4;
 
-/** Words in a headline or "In short" that show the Fold covers more than one event. */
-const mixedEventWords = /\b(separate|two incidents|different|unrelated|in other news)\b/i;
+/**
+ * Words in a headline or "In short" that show the Fold covers more than one event.
+ * ("different" was left out: it caught innocent headlines like "a different approach".)
+ */
+const mixedEventWords = /\b(separate|two incidents|unrelated|in other news)\b/i;
+
+/**
+ * True if a fact mostly repeats an earlier one: they share at least 3 key words, making up
+ * at least 40% of the shorter fact's key words (the same key words as story grouping uses).
+ * Tested on real Folds: rephrased repeats scored 43% and 83%, different facts 14% to 25%.
+ */
+function repeats(fact: string, earlier: string[]): boolean {
+  const words = keywords({ title: fact, description: null });
+  return earlier.some((other) => {
+    const otherWords = keywords({ title: other, description: null });
+    let shared = 0;
+    for (const word of words) if (otherWords.has(word)) shared++;
+    return shared >= 3 && shared / Math.max(1, Math.min(words.size, otherWords.size)) >= 0.4;
+  });
+}
 
 /** The question for Claude: the articles, and which outlets are on each side. */
 function promptFor(country: string, articles: ReturnType<typeof articlesFor>) {
@@ -265,7 +285,8 @@ export async function makeFold(
  * Small fixes that don't need asking Claude again:
  * - no sides unless there are outlets on both sides,
  * - only word pairs that really appear in each side's headlines (at most 3),
- * - only hard terms that appear in the Fold (at most 4), and at most 4 facts.
+ * - only hard terms that appear in the Fold (at most 4), and at most 4 facts,
+ * - no facts that mostly repeat an earlier fact (so a story can end up with just 1 fact).
  */
 function tidied(
   answer: FoldContent,
@@ -282,9 +303,17 @@ function tidied(
   const sideB = hasBothSides ? answer.sideB : null;
   const foldText = [answer.neutralHeadline, answer.inShort, ...answer.facts, sideA?.summary ?? "", sideB?.summary ?? ""].join(" ");
   const whyItMatters = answer.whyItMatters?.trim() || null;
+  const facts: string[] = [];
+  for (const fact of answer.facts) {
+    if (repeats(fact, facts)) {
+      console.log(`[Folds] dropped a fact that repeats an earlier one: "${fact}"`);
+    } else {
+      facts.push(fact);
+    }
+  }
   return {
     ...answer,
-    facts: answer.facts.slice(0, 4),
+    facts: facts.slice(0, 4),
     sideA,
     sideB,
     sideAOutlets: hasBothSides ? leftOutlets : [],
@@ -322,7 +351,7 @@ function problemsWith(fold: CheckedFold, sources: string[], outlets: string[]): 
   if (inShortProblem) problems.push(`inShort: ${inShortProblem}`);
   if (words(fold.inShort) > 25) problems.push(`inShort has ${words(fold.inShort)} words (must be under 25)`);
 
-  if (fold.facts.length < 2) problems.push("there must be 2 to 4 facts");
+  if (fold.facts.length < 1) problems.push("there must be 1 to 4 facts");
   fold.facts.forEach((fact, index) => {
     const problem = factProblem(fact, sources);
     if (problem) problems.push(`fact ${index + 1} ("${fact}"): ${problem}`);
