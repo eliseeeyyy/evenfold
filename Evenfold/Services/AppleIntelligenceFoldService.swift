@@ -38,7 +38,10 @@ struct AppleIntelligenceFoldService: FoldService {
 
     /// False for an older Fold written without sides: it's made again once (see `savedFold(for:)`).
     private func isUpToDate(_ story: FoldStory) -> Bool {
-        story.hasBothSides || story.isFromUserText || story.sidesChecked == true
+        if story.isFromUserText { return true }
+        // Made with the old fact rules: made again once with the new ones.
+        guard story.factsVersion == FoldStory.currentFactsVersion else { return false }
+        return story.hasBothSides || story.sidesChecked == true
     }
 
     func savedFold(for article: Article) -> FoldStory? {
@@ -46,6 +49,10 @@ struct AppleIntelligenceFoldService: FoldService {
         // An older Fold written without sides is made again once: its outlets weren't chosen
         // with every side in mind, so the story may well have both sides now.
         if !story.hasBothSides, !story.isFromUserText, story.sidesChecked != true {
+            return nil
+        }
+        // Made with the old fact rules: made again once with the new ones.
+        if !story.isFromUserText, story.factsVersion != FoldStory.currentFactsVersion {
             return nil
         }
         return story
@@ -83,7 +90,8 @@ struct AppleIntelligenceFoldService: FoldService {
             // facts and "How outlets covered it" (no made-up second side). Not saved, so a real
             // Fold can be made later if other outlets pick the story up.
             do {
-                let generated = try await FoldGenerator.shared.generate(from: [article], withSides: false, onPartial: onPartial)
+                var generated = try await FoldGenerator.shared.generate(from: [article], withSides: false, onPartial: onPartial)
+                generated.facts = await FoldGenerator.shared.checkedFacts(generated.facts, articles: [article])
                 guard let story = makeStory(from: generated, articles: [article], country: country, withSides: false) else {
                     throw FoldError.couldNotAnalyse(detail: "The single-outlet answer didn't pass our checks")
                 }
@@ -106,7 +114,7 @@ struct AppleIntelligenceFoldService: FoldService {
         // Side A and Side B are only written when there's a left-side AND a right-side outlet;
         // otherwise the Fold shows "How outlets covered it" instead, so the sides aren't needed.
         let withSides = RSSFeeds.haveBothSides(articles.map(\.sourceName))
-        let generated: GeneratedFold
+        var generated: GeneratedFold
         do {
             generated = try await FoldGenerator.shared.generate(from: articles, withSides: withSides, onPartial: onPartial)
         } catch {
@@ -116,6 +124,8 @@ struct AppleIntelligenceFoldService: FoldService {
         }
 
         // 5. Check the answer, then save it for next time.
+        // Only facts that pass the checks are shown (see `FactChecker`).
+        generated.facts = await FoldGenerator.shared.checkedFacts(generated.facts, articles: articles)
         guard let story = makeStory(from: generated, articles: articles, country: country, withSides: withSides) else {
             logger.notice("Skipped a story: the model's answer didn't pass our checks.")
             throw FoldError.couldNotAnalyse(
@@ -190,7 +200,8 @@ struct AppleIntelligenceFoldService: FoldService {
             !headline.isEmpty,
             // The neutral headline must be the model's own words, never an outlet's headline.
             !articles.contains(where: { $0.title.caseInsensitiveCompare(headline) == .orderedSame }),
-            facts.count >= 2
+            // No facts is fine (they were all rejected: only "In short" is shown); one alone is not.
+            facts.isEmpty || facts.count >= 2
         else { return nil }
 
         let noSide = FoldSide(label: "", summary: "", sourceNames: [])
@@ -237,7 +248,8 @@ struct AppleIntelligenceFoldService: FoldService {
                 generated.hardTerms,
                 in: ([headline, inShort, leftSide.summary, rightSide.summary] + facts).joined(separator: " ")
             ),
-            sidesChecked: true
+            sidesChecked: true,
+            factsVersion: FoldStory.currentFactsVersion
         )
     }
 
@@ -311,7 +323,8 @@ struct AppleIntelligenceFoldService: FoldService {
     private func textSeenByModel(from outletNames: [String], in articles: [Article]) -> String {
         articles
             .filter { outletNames.contains($0.sourceName) }
-            .map { article in article.title + " " + String((article.summary ?? "").prefix(FoldGenerator.maxDescriptionLength)) }
+            // The same cleaned description the model was given (see `FactChecker.cleanDescription`).
+            .map { article in article.title + " " + (FactChecker.cleanDescription(article.summary) ?? "") }
             .joined(separator: " ")
     }
 }

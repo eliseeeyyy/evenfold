@@ -29,6 +29,8 @@ nonisolated enum DailyFoldPicker {
         let neutralTitles: [String: String]
         /// The stories covered by a left-side AND a right-side outlet: they open with Side A / Side B.
         let bothSides: Set<String>
+        /// How many different outlets cover each story, by article ID (for the Lock Screen widget).
+        let outletCounts: [String: Int]
     }
 
     /// - Parameters:
@@ -43,6 +45,7 @@ nonisolated enum DailyFoldPicker {
         var choices: [Choice] = []
         var titles: [String: String] = [:]
         var bothSides = Set<String>()
+        var outletCounts: [String: Int] = [:]
         for article in headlines {
             // The story itself plus every other article about it.
             let words = StoryGrouper.keywords(in: article)
@@ -58,6 +61,7 @@ nonisolated enum DailyFoldPicker {
             if RSSFeeds.haveBothSides(coverage.map(\.sourceName)) {
                 bothSides.insert(article.id)
             }
+            outletCounts[article.id] = Set(coverage.map(\.sourceName)).count
 
             guard (article.publishedAt ?? .distantPast) >= oldest else { continue }
             let outlets = Set(coverage.map(\.sourceName))
@@ -72,7 +76,7 @@ nonisolated enum DailyFoldPicker {
             if a.outlets.count != b.outlets.count { return a.outlets.count < b.outlets.count }
             return (a.article.publishedAt ?? .distantPast) < (b.article.publishedAt ?? .distantPast)
         }
-        return Result(choice: best, neutralTitles: titles, bothSides: bothSides)
+        return Result(choice: best, neutralTitles: titles, bothSides: bothSides, outletCounts: outletCounts)
     }
 
     /// The headline from the most centrist outlet covering a story: a centre outlet first,

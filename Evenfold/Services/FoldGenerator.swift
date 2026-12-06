@@ -23,8 +23,6 @@ actor FoldGenerator {
 
     /// The most articles sent to the model per story, to keep the input (and the wait) short.
     static let maxArticlesPerStory = 4
-    /// Descriptions are cut to this many characters, also to keep the input short.
-    static let maxDescriptionLength = 250
     /// Headlines are cut to this many characters (a few feeds send very long ones).
     static let maxHeadlineLength = 200
 
@@ -66,6 +64,8 @@ actor FoldGenerator {
         let start = ContinuousClock.now
         let prompt = Self.prompt(for: articles) + (withSides ? "" : "\n\n" + Self.factsOnlyNote)
         foldLog("Input to the model: \(prompt.count) characters from \(articles.count) articles\(withSides ? "" : " (facts only, no sides)")")
+        factsLog("Input to the model:\n\(prompt)")
+        var path = "guided generation"
 
         let generated: GeneratedFold
         do {
@@ -84,12 +84,14 @@ actor FoldGenerator {
             logger.notice("Guided generation failed (\(String(describing: error))). Trying news mode.")
             do {
                 generated = try await generateInNewsMode(prompt: prompt, withSides: withSides)
+                path = "news mode (after the default safety filter blocked it)"
             } catch {
                 foldLog("News mode failed too: \(String(reflecting: error))")
                 throw error
             }
         }
         foldLog("Generation finished: \"\(generated.neutralHeadline)\"")
+        factsLog("Model's facts (\(path)): \(generated.facts)")
 
         // Get a session ready for the next Fold while the person reads this one.
         prewarm()
@@ -185,6 +187,73 @@ actor FoldGenerator {
         }
     }
 
+    // MARK: - Checking the facts
+
+    /// The facts that pass `FactChecker`, ready to show. Facts that fail are sent back to the model
+    /// once, with the reason. Returns an empty list if fewer than 2 good facts are left
+    /// (the Fold then shows only "In short").
+    func checkedFacts(_ facts: [String], articles: [Article]) async -> [String] {
+        let sources = articles.flatMap { [$0.title, $0.summary ?? ""] }
+        var good: [String] = []
+        var rejected: [(fact: String, reason: String)] = []
+        for fact in facts.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !fact.isEmpty {
+            if let reason = FactChecker.problem(with: fact, sources: sources) {
+                rejected.append((fact, reason))
+            } else {
+                good.append(fact)
+            }
+        }
+        rejected.forEach { factsLog("Rejected \"\($0.fact)\": \($0.reason)") }
+
+        // Something was wrong: ask the model once more, saying what and why.
+        if !rejected.isEmpty {
+            let reasons = rejected.map { "- \"\($0.fact)\": \($0.reason)" }.joined(separator: "\n")
+            let prompt = Self.prompt(for: articles) + """
+
+
+                These facts were rejected:
+                \(reasons)
+
+                Write 2 to 4 facts again, following the rules for facts. Each must be a complete sentence \
+                under 20 words, in your own words, with no opinion or loaded words.
+                """
+            let rewritten = await rewriteFacts(prompt: prompt)
+            factsLog("Model's facts (asked again): \(rewritten)")
+            for fact in rewritten.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !fact.isEmpty && !good.contains(fact) {
+                if let reason = FactChecker.problem(with: fact, sources: sources) {
+                    factsLog("Rejected again \"\(fact)\": \(reason)")
+                } else {
+                    good.append(fact)
+                }
+            }
+        }
+
+        let shown = good.count >= 2 ? Array(good.prefix(4)) : []
+        factsLog(shown.isEmpty ? "Fewer than 2 good facts: the facts section is hidden" : "Showing \(shown.count) facts: \(shown)")
+        return shown
+    }
+
+    /// Asks the model for the facts only. Tries news mode if the default safety filter blocks it.
+    private func rewriteFacts(prompt: String) async -> [String] {
+        do {
+            let session = LanguageModelSession(instructions: Self.instructions)
+            return try await session.respond(to: prompt, generating: RewrittenFacts.self).content.facts
+        } catch {
+            factsLog("Asking again failed (\(error)), trying news mode")
+        }
+        do {
+            let newsModel = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+            let session = LanguageModelSession(model: newsModel, instructions: Self.instructions)
+            let reply = try await session.respond(to: prompt + "\n\nReply with only JSON in exactly this shape: {\"facts\": [\"fact 1\", \"fact 2\"]}").content
+            guard let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"),
+                  let data = String(reply[start...end]).data(using: .utf8) else { return [] }
+            return (try JSONDecoder().decode(RewrittenFacts.self, from: data)).facts
+        } catch {
+            factsLog("News mode failed too (\(error))")
+            return []
+        }
+    }
+
     // MARK: - What the model is told
 
     /// How every prompt starts (also used to prewarm the model).
@@ -194,8 +263,10 @@ actor FoldGenerator {
     private static func prompt(for articles: [Article]) -> String {
         let articleTexts = articles.map { article in
             var text = "Outlet: \(article.sourceName)\nHeadline: \(String(article.title.prefix(maxHeadlineLength)))"
-            if let summary = article.summary {
-                text += "\nDescription: \(String(summary.prefix(maxDescriptionLength)))"
+            // Only a clean, complete description: cut-off ones are left out, so the model
+            // never sees (or copies) a fragment like "Jenrick firmly told L".
+            if let description = FactChecker.cleanDescription(article.summary) {
+                text += "\nDescription: \(description)"
             }
             return text
         }
@@ -218,7 +289,13 @@ actor FoldGenerator {
         No loaded or emotional words, no predictions, and no claims made by only one side. \
         Never copy an outlet's headline.
         - Use only the information in the articles provided. Never invent facts, names, quotes or numbers.
-        - Write at most 3 short facts that all the articles agree on.
+        - Facts: write 2 to 4 facts. Each fact is one complete, standalone sentence under 20 words, \
+        in plain neutral words of your own. Never copy wording from any outlet.
+        - Only include things that can be checked: who said or did what, and when. \
+        Prefer facts reported by at least 2 different outlets.
+        - No opinions, predictions, or claims about what "would be better". \
+        No loaded words such as "slumped", "firmly" or "slammed".
+        - If someone made a claim, write it as "X said that…".
         - The Left side describes how the more left-leaning or progressive outlets frame the story. \
         The Right side describes how the more right-leaning or conservative outlets frame it. \
         Describe each side in 1 or 2 sentences, fairly and in the same calm tone.
@@ -247,7 +324,7 @@ actor FoldGenerator {
           "inShort": "one neutral sentence under 25 words, using only facts from the articles",
           "hardTerms": [{"word": "a hard word copied from the text", "meaning": "one neutral sentence"}],
           "category": "one of: Politics, Economy, Society, Climate, Health, Justice, World, Technology, Sport, Culture",
-          "facts": ["fact 1", "fact 2", "fact 3"],
+          "facts": ["2 to 4 complete neutral sentences in your own words, each under 20 words"],
           "leftSide": {"label": "short label", "summary": "one or two sentences", "sourceNames": ["outlet name"], "missingFact": "a fact from the facts list, or empty"},
           "rightSide": {"label": "short label", "summary": "one or two sentences", "sourceNames": ["outlet name"], "missingFact": "a fact from the facts list, or empty"},
           "wordPairs": [{"leftWords": "word the left uses", "rightWords": "word the right uses for the same thing"}]
@@ -268,7 +345,7 @@ actor FoldGenerator {
           "neutralHeadline": "what happened, in plain neutral words, under 12 words",
           "inShort": "one neutral sentence under 25 words, using only facts from the articles",
           "category": "one of: Politics, Economy, Society, Climate, Health, Justice, World, Technology, Sport, Culture",
-          "facts": ["fact 1", "fact 2", "fact 3"],
+          "facts": ["2 to 4 complete neutral sentences in your own words, each under 20 words"],
           "hardTerms": [{"word": "a hard word copied from the text", "meaning": "one neutral sentence"}]
         }
         """
@@ -301,7 +378,7 @@ nonisolated struct GeneratedFold: Codable {
     )
     var category: String
 
-    @Guide(description: "Short, plain facts that all the articles agree on", .minimumCount(2), .maximumCount(3))
+    @Guide(description: "2 to 4 facts. Each is one complete, neutral sentence under 20 words, in your own words (never copied from an outlet): who said or did what, and when. No opinions or predictions. Write claims as \"X said that…\"", .minimumCount(2), .maximumCount(4))
     var facts: [String]
 
     @Guide(description: "How the more left-leaning outlets frame the story")
@@ -362,7 +439,7 @@ nonisolated struct GeneratedFacts: Codable {
     )
     var category: String
 
-    @Guide(description: "Short, plain facts that all the articles agree on", .minimumCount(2), .maximumCount(3))
+    @Guide(description: "2 to 4 facts. Each is one complete, neutral sentence under 20 words, in your own words (never copied from an outlet): who said or did what, and when. No opinions or predictions. Write claims as \"X said that…\"", .minimumCount(2), .maximumCount(4))
     var facts: [String]
 
     @Guide(
@@ -370,6 +447,13 @@ nonisolated struct GeneratedFacts: Codable {
         .maximumCount(4)
     )
     var hardTerms: [Term]
+}
+
+/// Just the facts, for asking the model again after some were rejected.
+@Generable
+nonisolated struct RewrittenFacts: Codable {
+    @Guide(description: "2 to 4 facts. Each is one complete, neutral sentence under 20 words, in your own words (never copied from an outlet): who said or did what, and when. No opinions or predictions. Write claims as \"X said that…\"", .minimumCount(2), .maximumCount(4))
+    var facts: [String]
 }
 
 /// A word from a Fold that a 15-year-old might not know, with its meaning.

@@ -6,6 +6,8 @@ import SwiftData
 struct SavedView: View {
     /// Every saved story, newest first. SwiftData keeps this list up to date.
     @Query(sort: \Bookmark.savedAt, order: .reverse) private var bookmarks: [Bookmark]
+    /// Stories read in the last 7 days, to show which saved ones have been read.
+    @Query private var readStories: [ReadStory]
     @Environment(\.modelContext) private var modelContext
 
     var body: some View {
@@ -22,7 +24,8 @@ struct SavedView: View {
                                         headline: bookmark.headline,
                                         meta: metaLine(for: bookmark),
                                         coverage: bookmark.story.flatMap { Coverage(story: $0) },
-                                        imageURL: bookmark.article?.imageURL
+                                        imageURL: bookmark.article?.imageURL,
+                                        isRead: readStories.contains { $0.storyID == bookmark.id }
                                     )
                                 }
                                 .buttonStyle(.evenfoldRow)
@@ -129,6 +132,8 @@ struct FoldStoryScreen: View {
             .padding(.bottom, EvenfoldTheme.gapHuge)
         }
         .evenfoldScreen()
+        // Counts as read after 3 seconds here, or on reaching the end of the Fold.
+        .marksStoryAsRead(story.id)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

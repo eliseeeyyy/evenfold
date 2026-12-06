@@ -31,6 +31,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "000000000000000100000000"
                BuildableName = "Evenfold.app"
+               BlueprintName = "Evenfold"
                ReferencedContainer = "container:Evenfold.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -62,6 +63,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "000000000000000100000000"
             BuildableName = "Evenfold.app"
+            BlueprintName = "Evenfold"
             ReferencedContainer = "container:Evenfold.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -80,6 +82,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "000000000000000100000000"
             BuildableName = "Evenfold.app"
+            BlueprintName = "Evenfold"
             ReferencedContainer = "container:Evenfold.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

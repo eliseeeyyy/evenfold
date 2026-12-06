@@ -18,13 +18,6 @@ struct ReadingTracker {
         save()
     }
 
-    /// Saves (or changes) the answer to "Where do you stand?".
-    func setTake(_ take: Take, for story: FoldStory) {
-        let reading = existingReading(for: story) ?? newReading(for: story)
-        reading.take = take
-        save()
-    }
-
     // MARK: - Helpers
 
     private func existingReading(for story: FoldStory) -> FoldReading? {

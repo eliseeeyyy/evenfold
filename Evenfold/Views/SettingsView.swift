@@ -17,6 +17,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     /// Whether Evenfold+ is on (the Developer switch below changes it while testing).
     @Bindable private var entitlements = EntitlementManager.shared
+    /// Topics muted from Today (one per line, see `MutedTopics`).
+    @AppStorage(MutedTopics.storageKey) private var mutedTopicsText = ""
     #if DEBUG
     /// For the Developer section: every story thread, and every Fold that's in one.
     @Query private var threads: [StoryThread]
@@ -33,6 +35,7 @@ struct SettingsView: View {
             Form {
                 dailyFoldSection
                 newsSection
+                mutedTopicsSection
                 aboutSection
 
                 #if DEBUG
@@ -208,6 +211,33 @@ struct SettingsView: View {
             }
         }
         .listRowBackground(EvenfoldTheme.card)
+    }
+
+    // MARK: - Muted topics
+
+    /// Topics muted from Today, each with an Unmute button. Hidden when nothing is muted.
+    @ViewBuilder
+    private var mutedTopicsSection: some View {
+        let muted = MutedTopics.list(mutedTopicsText)
+        if !muted.isEmpty {
+            Section {
+                ForEach(muted, id: \.self) { topic in
+                    HStack {
+                        Text(topic)
+                        Spacer()
+                        Button("Unmute") {
+                            mutedTopicsText = MutedTopics.removing(topic, from: mutedTopicsText)
+                        }
+                        .foregroundStyle(EvenfoldTheme.textSecondary)
+                    }
+                }
+            } header: {
+                Text("Muted Topics")
+            } footer: {
+                Text("Stories from these topics are left out of Today.")
+            }
+            .listRowBackground(EvenfoldTheme.card)
+        }
     }
 
     // MARK: - About

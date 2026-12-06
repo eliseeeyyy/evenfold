@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WidgetKit
 
 /// Holds the news for the main screen and loads it from a `NewsService`.
 /// The view watches this object and redraws whenever `state` changes.
@@ -37,6 +38,8 @@ final class NewsViewModel {
     private var neutralTitles: [String: String] = [:]
     /// The stories covered by a left-side and a right-side outlet (see `DailyFoldPicker`).
     private(set) var bothSidesIDs: Set<String> = []
+    /// How many outlets cover each story (see `DailyFoldPicker`), for the Lock Screen widget.
+    private var outletCounts: [String: Int] = [:]
 
     /// True if the story opens with Side A / Side B: its Fold has both sides, or (before it's
     /// folded) outlets from the left side and the right side cover it.
@@ -77,8 +80,9 @@ final class NewsViewModel {
 
     // MARK: New stories while reading
 
-    /// How many stories the last check found that aren't on screen yet ("3 new"). 0 hides the badge.
-    private(set) var newStoryCount = 0
+    /// The stories the last check found that aren't on screen yet. Today's "3 new" badge counts
+    /// the ones the person hasn't read or hidden. Empty hides the badge.
+    private(set) var newStoryIDs: [String] = []
     /// The fresh list from the last check, waiting until the person taps "3 new" (or pulls to refresh),
     /// so the list never moves while they're reading.
     private var waitingArticles: [Article]?
@@ -97,11 +101,11 @@ final class NewsViewModel {
         ), !Task.isCancelled, countryCode == shownCountryCode, topic == shownTopic else { return }
 
         let shownIDs = Set(shown.map(\.id))
-        let newCount = latest.filter { !shownIDs.contains($0.id) }.count
-        newsLog("\(countryCode): check for new stories found \(newCount)")
-        guard newCount > 0 else { return }
+        let newIDs = latest.map(\.id).filter { !shownIDs.contains($0) }
+        newsLog("\(countryCode): check for new stories found \(newIDs.count)")
+        guard !newIDs.isEmpty else { return }
         waitingArticles = latest
-        newStoryCount = newCount
+        newStoryIDs = newIDs
     }
 
     /// Puts the waiting new stories on screen (after a tap on "3 new") and hides the badge.
@@ -109,7 +113,7 @@ final class NewsViewModel {
     func showNewStories() async {
         guard let latest = waitingArticles, let countryCode = shownCountryCode else { return }
         waitingArticles = nil
-        newStoryCount = 0
+        newStoryIDs = []
         state = .loaded(withNeutralTitles(latest))
         refreshFoldedStories()
         if shownTopic == .all {
@@ -117,6 +121,9 @@ final class NewsViewModel {
             _ = await pickDailyFold(from: latest, in: Country.with(code: countryCode))
         }
     }
+
+    /// True once every feed has arrived (not just the first few), so the list is complete.
+    var isFullyLoaded: Bool { loadedKey != nil }
 
     /// The country + topic whose news is currently on screen, e.g. "de-politics".
     /// Used to avoid downloading the same news again when you come back to Home.
@@ -145,7 +152,7 @@ final class NewsViewModel {
         loadedKey = nil
         // A fresh load replaces anything waiting behind the "3 new" badge.
         waitingArticles = nil
-        newStoryCount = 0
+        newStoryIDs = []
         shownCountryCode = countryCode
         shownTopic = topic
 
@@ -193,6 +200,8 @@ final class NewsViewModel {
                 // Each finished Fold shows up on Today straight away.
                 FoldCoordinator.shared.prefold(order, in: country) { [weak self] article, story in
                     self?.foldedStories[article.id] = story
+                    // The Daily Fold's own neutral headline is ready: update the Lock Screen.
+                    self?.updateWidgetSnapshot()
                 }
             }
         } catch is CancellationError {
@@ -207,6 +216,35 @@ final class NewsViewModel {
             state = .error(String(localized: "Couldn't load news. Try again."))
             isPickingDailyFold = false
         }
+    }
+
+    // MARK: - Lock Screen widget
+
+    /// Saves today's summary for the Lock Screen widgets (see `WidgetSnapshot`) and asks
+    /// WidgetKit to redraw them. Only for the "All" topic (what Today normally shows), and only
+    /// when something changed, so the widgets aren't woken up for nothing.
+    func updateWidgetSnapshot() {
+        guard shownTopic == .all, !isPickingDailyFold, let daily = dailyArticle else { return }
+        let headline = foldedStories[daily.id]?.headline ?? daily.neutralTitle
+            // Only left-side or right-side outlets cover it: never show their own headline.
+            ?? String(localized: "Today's Daily Fold is ready")
+        let halfHourAgo = Date.now.addingTimeInterval(-30 * 60)
+        let snapshot = WidgetSnapshot(
+            dailyFoldID: daily.id,
+            neutralHeadline: headline,
+            category: foldedStories[daily.id]?.category ?? daily.category,
+            outletCount: outletCounts[daily.id] ?? foldedStories[daily.id]?.sources.count ?? 1,
+            hasBothSides: hasBothSides(daily),
+            newStoriesLast30Min: articles.filter { ($0.publishedAt ?? .distantPast) >= halfHourAgo }.count,
+            updatedAt: .now
+        )
+        if let saved = WidgetSnapshot.load(), saved.hasSameContent(as: snapshot) { return }
+        guard snapshot.save() else {
+            newsLog("Couldn't save the widget snapshot (is the App Group turned on?)")
+            return
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+        newsLog("Widget snapshot saved: \"\(snapshot.neutralHeadline)\" · \(snapshot.outletCount) outlets · \(snapshot.newStoriesLast30Min) new")
     }
 
     /// The stories with their centrist headlines filled in.
@@ -236,6 +274,7 @@ final class NewsViewModel {
         guard !Task.isCancelled else { return nil }
         neutralTitles.merge(result.neutralTitles) { _, new in new }
         bothSidesIDs = result.bothSides
+        outletCounts.merge(result.outletCounts) { _, new in new }
         #if DEBUG
         if country.code == "gb" {
             print("[Sides] gb: \(result.bothSides.count) of \(articles.count) stories today have both sides (compared with \(pool.count) recent stories\(hasFullPool ? "" : ", feeds unavailable: list only"))")
@@ -250,6 +289,7 @@ final class NewsViewModel {
         if let choice = result.choice, kept == nil {
             newsLog("Daily Fold for \(country.code): \"\(choice.article.title)\" · \(choice.outlets.count) outlets\(choice.coversAllSides ? ", all sides" : "") \(choice.outlets)")
         }
+        updateWidgetSnapshot()
         if let pick, hasFullPool {
             Self.savedPicks.save(SavedPick(articleID: pick.id, neutralTitles: result.neutralTitles, bothSides: Array(result.bothSides)), for: country.code)
         }
@@ -261,6 +301,8 @@ final class NewsViewModel {
     func refreshFoldedStories() {
         // One search for all of them (this runs often, e.g. each time another feed arrives).
         foldedStories = FoldCoordinator.shared.savedFolds(for: articles)
+        // A Fold made on its page (e.g. the Daily Fold) gives the widget its neutral headline.
+        updateWidgetSnapshot()
     }
 
     /// Combines country and topic into one value, e.g. "de-politics".

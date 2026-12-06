@@ -7,6 +7,8 @@ import SwiftData
 struct TopicsView: View {
     /// Followed topics, saved on this device with SwiftData.
     @Query(sort: \FollowedTopic.followedAt) private var followed: [FollowedTopic]
+    /// Stories read in the last 7 days, to show which ones have been read.
+    @Query private var readStories: [ReadStory]
     @Environment(\.modelContext) private var modelContext
 
     /// The countries the feed searches, e.g. "de,fr". Empty means all of Europe.
@@ -200,11 +202,12 @@ struct TopicsView: View {
     @ViewBuilder
     private func row(for article: Article) -> some View {
         let meta = article.metaLine()
+        let isRead = readStories.contains { $0.storyID == article.id }
         switch viewModel.foldState(for: article) {
         case .folded(let story):
             // Folded: opens the Fold.
             NavigationLink(value: story) {
-                StoryRow(headline: story.headline, meta: meta, coverage: Coverage(story: story), imageURL: article.imageURL)
+                StoryRow(headline: story.headline, meta: meta, coverage: Coverage(story: story), imageURL: article.imageURL, isRead: isRead)
             }
             .buttonStyle(.evenfoldRow)
 
@@ -220,7 +223,7 @@ struct TopicsView: View {
             Button {
                 Task { await viewModel.fold(article) }
             } label: {
-                StoryRow(headline: article.title, meta: meta, imageURL: article.imageURL)
+                StoryRow(headline: article.title, meta: meta, imageURL: article.imageURL, isRead: isRead)
             }
             .buttonStyle(.evenfoldRow)
             .accessibilityHint("Folds this story")
@@ -228,7 +231,7 @@ struct TopicsView: View {
         case .notFolded:
             // Folding isn't possible here, so tapping opens the story page.
             NavigationLink(value: article) {
-                StoryRow(headline: article.title, meta: meta, imageURL: article.imageURL)
+                StoryRow(headline: article.title, meta: meta, imageURL: article.imageURL, isRead: isRead)
             }
             .buttonStyle(.evenfoldRow)
 

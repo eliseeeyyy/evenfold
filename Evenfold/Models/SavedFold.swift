@@ -49,7 +49,7 @@ final class SavedFold {
 enum AppDatabase {
     static let container: ModelContainer = {
         do {
-            return try ModelContainer(for: FoldReading.self, FollowedTopic.self, SavedFold.self, StoryThread.self, Bookmark.self)
+            return try ModelContainer(for: FoldReading.self, FollowedTopic.self, SavedFold.self, StoryThread.self, Bookmark.self, ReadStory.self, HiddenStory.self)
         } catch {
             // Without its store the app can't work, so stop with a clear message.
             fatalError("Couldn't open Evenfold's saved data: \(error)")

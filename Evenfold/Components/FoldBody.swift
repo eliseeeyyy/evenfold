@@ -15,7 +15,7 @@ enum FoldSideChoice: CaseIterable, Hashable {
 
 /// Everything inside a finished Fold, top to bottom:
 /// the facts everyone agrees on (numbered), the slidable fold, the sources, then
-/// (if there are any) "Words they used" and "Where do you stand?".
+/// (if there are any) "Words they used".
 /// The facts use the reading settings from the "Aa" sheet (see `ReadingSettings`).
 /// `accessory` is shown right under "How Europe sees it", as a pair (e.g. the "Explain Simply" button).
 struct FoldBody<Accessory: View>: View {
@@ -30,23 +30,13 @@ struct FoldBody<Accessory: View>: View {
     /// Text size, font and spacing from the "Aa" sheet, applied to the facts.
     private var reading = ReadingSettings()
 
-    /// On-device storage (SwiftData), used to save reading history and "Where do you stand?".
+    /// On-device storage (SwiftData), used to save reading history.
     @Environment(\.modelContext) private var modelContext
-    /// The saved reading for this Fold, if there is one (at most one, since IDs are unique).
-    @Query private var readings: [FoldReading]
 
     init(story: FoldStory, showsDeepDive: Bool = true, @ViewBuilder accessory: () -> Accessory) {
         self.story = story
         self.showsDeepDive = showsDeepDive
         self.accessory = accessory()
-        // Only load the saved reading for this one story.
-        let storyID = story.id
-        _readings = Query(filter: #Predicate<FoldReading> { $0.storyID == storyID })
-    }
-
-    /// The person's saved answer to "Where do you stand?", if any.
-    private var savedTake: Take? {
-        readings.first?.take
     }
 
     private var tracker: ReadingTracker {
@@ -62,7 +52,10 @@ struct FoldBody<Accessory: View>: View {
                 DeepDiveCapsule(storyID: story.id)
             }
 
-            factsSection
+            // Hidden when fewer than 2 facts passed the checks: "In short" says it instead.
+            if !story.facts.isEmpty {
+                factsSection
+            }
 
             if story.hasBothSides {
                 VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
@@ -97,11 +90,6 @@ struct FoldBody<Accessory: View>: View {
             if story.hasBothSides && !story.wordPairs.isEmpty {
                 wordsSection
             }
-
-            // "Where do you stand?" saves an answer, so it's left out for the person's own text.
-            if !story.isFromUserText {
-                yourTakeSection
-            }
         }
         // Remember that this Fold was read, and which side it was leaned into.
         // (Not for Folds made from the person's own text: those are only stored if they tap Save.)
@@ -112,10 +100,17 @@ struct FoldBody<Accessory: View>: View {
 
     // MARK: - What everyone agrees on
 
+    /// "What everyone agrees on" only when the Fold's outlets come from at least 2 different
+    /// lean groups (left side, centre, right side); otherwise the plainer "What's been reported".
+    private var factsTitle: LocalizedStringKey {
+        let groups = Set(story.sources.map { RSSFeeds.lean(of: $0.name).group }).subtracting([.unknown])
+        return groups.count >= 2 ? "What everyone agrees on" : "What's been reported"
+    }
+
     /// The facts every source shares, as numbered rows in a rounded group.
     private var factsSection: some View {
         VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
-            GroupLabel("What everyone agrees on")
+            GroupLabel(factsTitle)
 
             CardGroup {
                 ForEach(Array(story.facts.enumerated()), id: \.offset) { index, fact in
@@ -245,43 +240,6 @@ struct FoldBody<Accessory: View>: View {
         }
     }
 
-    // MARK: - Where do you stand?
-
-    /// Four answers in a rounded group, with a checkmark on the saved one. Saved on this device only.
-    private var yourTakeSection: some View {
-        VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
-            GroupLabel("Where do you stand?")
-
-            CardGroup {
-                ForEach(Take.allCases) { take in
-                    Button {
-                        tracker.setTake(take, for: story)
-                    } label: {
-                        HStack {
-                            Text(take.title)
-                                .font(EvenfoldTheme.Fonts.body)
-                                .foregroundStyle(EvenfoldTheme.textPrimary)
-                            Spacer()
-                            if savedTake == take {
-                                Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(EvenfoldTheme.textPrimary)
-                            }
-                        }
-                        .padding(.horizontal, EvenfoldTheme.cardPadding)
-                        .padding(.vertical, 14)
-                    }
-                    .buttonStyle(.evenfoldRow)
-                    .accessibilityAddTraits(savedTake == take ? .isSelected : [])
-                }
-            }
-
-            Text("Just for you. Saved on this device only.")
-                .font(EvenfoldTheme.Fonts.note)
-                .foregroundStyle(EvenfoldTheme.textTertiary)
-                .padding(.horizontal, EvenfoldTheme.cardPadding)
-        }
-    }
 }
 
 extension FoldBody where Accessory == EmptyView {

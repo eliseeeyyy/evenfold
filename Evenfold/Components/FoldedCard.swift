@@ -27,6 +27,8 @@ struct FoldedCard: View {
     var showsSides = true
     /// Shows "◐ Both sides" for a story covered by a left-side and a right-side outlet.
     var hasBothSides = false
+    /// Shows a small "Read" label once the person has read the story.
+    var isRead = false
 
     /// A folded story. Works out the coverage from `Sources.json`.
     /// - Parameter imageURL: The photo from the article the Fold was made from.
@@ -65,6 +67,13 @@ struct FoldedCard: View {
         return card
     }
 
+    /// The same card, with or without the small "Read" label.
+    func markedRead(_ read: Bool) -> FoldedCard {
+        var card = self
+        card.isRead = read
+        return card
+    }
+
     /// "DAILY FOLD · POLITICS", or just "DAILY FOLD".
     private var topLine: String {
         guard let category else { return String(localized: "Daily Fold") }
@@ -97,6 +106,12 @@ struct FoldedCard: View {
                 Text(verbatim: topLine)
                     .evenfoldSectionLabel()
                 Spacer(minLength: EvenfoldTheme.gapSmall)
+                if isRead {
+                    Label("Read", systemImage: "checkmark")
+                        .labelStyle(.titleAndIcon)
+                        .font(EvenfoldTheme.Fonts.note.weight(.semibold))
+                        .foregroundStyle(EvenfoldTheme.textTertiary)
+                }
                 if hasBothSides {
                     BothSidesLabel()
                 }

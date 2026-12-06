@@ -59,10 +59,35 @@ nonisolated struct FoldStory: Identifiable, Hashable, Codable {
     /// again once, because their story may well have both sides now. `nil` for older Folds.
     var sidesChecked: Bool? = nil
 
+    /// Which fact rules this Fold was made with. Folds made with older rules (`nil` or lower)
+    /// are made again once (see `AppleIntelligenceFoldService.savedFold`).
+    var factsVersion: Int? = nil
+    /// Version 2: facts are checked (complete sentences, own words, no loaded words) before showing.
+    static let currentFactsVersion = 2
+
     /// True when the second side was written by Apple Intelligence because no other outlet
     /// covers the story (for the person's own text, or a story only one outlet reports).
     var hasAIPerspective: Bool {
         rightSide.sourceNames.isEmpty
+    }
+}
+
+extension FoldStory {
+    /// A simple story made from an article before its Fold exists: the headline, the summary as
+    /// its one fact, and no sides yet. Used by "How Europe sees it" and previews.
+    /// - Parameter country: Used when the article doesn't say where it's from.
+    init(standInFor article: Article, country: Country) {
+        self.init(
+            id: article.id,
+            headline: article.neutralTitle ?? article.title,
+            country: article.country ?? country,
+            category: article.category ?? "",
+            publishedAt: article.publishedAt ?? .now,
+            facts: article.summary.map { [$0] } ?? [],
+            leftSide: FoldSide(label: "", summary: "", sourceNames: []),
+            rightSide: FoldSide(label: "", summary: "", sourceNames: []),
+            sources: [Source(name: article.sourceName, url: article.articleURL, title: article.title)]
+        )
     }
 }
 

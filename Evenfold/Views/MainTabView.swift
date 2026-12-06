@@ -46,6 +46,15 @@ struct MainTabView: View {
         }
         // The tab bar shrinks while scrolling down, so there's more room to read.
         .tabBarMinimizeBehavior(.onScrollDown)
+        // A tap on a Lock Screen widget opens the app with a link: evenfold://today goes to Today,
+        // evenfold://fold/<id> goes to Today and opens that Daily Fold.
+        .onOpenURL { url in
+            guard let link = EvenfoldLink(url: url) else { return }
+            selectedTab = .today
+            if case .fold(let id) = link {
+                LinkRouter.shared.pendingFoldID = id
+            }
+        }
         // Each time the app comes to the front, check for text shared from another app.
         .onChange(of: scenePhase, initial: true) {
             guard scenePhase == .active, let sharedText = SharedInbox.takeText() else { return }

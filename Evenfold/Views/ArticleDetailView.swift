@@ -10,10 +10,6 @@ struct ArticleDetailView: View {
     let article: Article
     /// True when the page was opened with "Unfold" (e.g. the Daily Fold card): start folding straight away.
     var startsUnfolding = false
-    /// True to also scroll down to the Fold when it starts unfolding. `false` for stories
-    /// reached by swiping to the next Fold: they unfold too, but the page stays at the top,
-    /// so the headline is the first thing you see.
-    var scrollsToFold = true
     /// A Fold saved earlier (opened from the Saved tab), shown straight away.
     var savedStory: FoldStory? = nil
     /// What comes after this Fold on Today, for the card at the end.
@@ -49,9 +45,6 @@ struct ArticleDetailView: View {
     @AppStorage("selectedCountryCode") private var selectedCountryCode = Country.defaultCountry.code
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// Marks the Fold section, so the page can scroll to it.
-    private static let foldSectionID = "fold"
 
     /// The finished Fold, once there is one.
     private var foldedStory: FoldStory? {
@@ -101,110 +94,113 @@ struct ArticleDetailView: View {
     }
 
     var body: some View {
-        // ScrollViewReader lets the page scroll down to the Fold when it starts.
-        ScrollViewReader { proxy in
-            ScrollView {
-                // Each layer has 32 pt of space around it, so each part feels separate.
-                VStack(alignment: .leading, spacing: EvenfoldTheme.gapSection) {
-                    // 1–3: meta, headline and "In short" come first, so they're visible without scrolling.
-                    header
+        // The page always opens at the top, just below the toolbar, so the headline is fully visible.
+        // (It used to scroll down to the Fold by itself, which pushed the headline under the buttons.)
+        ScrollView {
+            // Each layer has 32 pt of space around it, so each part feels separate.
+            VStack(alignment: .leading, spacing: EvenfoldTheme.gapSection) {
+                // 1–3: meta, headline and "In short" come first, so they're visible without scrolling.
+                header
 
-                    // The story's photo, under the summary (so it never pushes the text down).
-                    if article.imageURL != nil {
-                        NewsImage(url: article.imageURL)
-                            .aspectRatio(16 / 9, contentMode: .fit)
-                            .clipShape(EvenfoldTheme.cardShape)
-                    }
-
-                    // 4–6: the facts, both sides and the sources (then the extras).
-                    foldSection
-                        .id(Self.foldSectionID)
-
-                    readFullArticleButton
-
-                    Text("Summarised on-device by Apple Intelligence · Check sources")
-                        .font(EvenfoldTheme.Fonts.meta)
-                        .foregroundStyle(EvenfoldTheme.textTertiary)
-                        .frame(maxWidth: .infinity)
-                        .multilineTextAlignment(.center)
-
-                    // "Next Fold" (or "You're all caught up") at the very end.
-                    if let upNext {
-                        nextCard(upNext)
-                    }
+                // The story's photo, under the summary (so it never pushes the text down).
+                if article.imageURL != nil {
+                    NewsImage(url: article.imageURL)
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .clipShape(EvenfoldTheme.cardShape)
                 }
-                // No wider than 600 pt, centred (comfortable line lengths on iPad and in landscape).
-                .frame(maxWidth: EvenfoldTheme.readingWidth, alignment: .leading)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, EvenfoldTheme.screenPadding)
-                .padding(.bottom, EvenfoldTheme.gapHuge)
-            }
-            // Always open at the top, even while the Fold streams in and the page grows.
-            .defaultScrollAnchor(.top)
-            .evenfoldScreen()
-            // Pulling up more than 90 pt past the end moves to the next Fold.
-            // (It measures how far the visible area goes past the bottom of the content.)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                let bottom = max(geometry.contentSize.height, geometry.containerSize.height)
-                return geometry.visibleRect.maxY - bottom > 90
-            } action: { _, isPulledPastEnd in
-                guard isPulledPastEnd, !hasRequestedNext, case .story = upNext else { return }
-                hasRequestedNext = true
-                onNext()
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            // Hide the tab bar while reading.
-            .toolbar(.hidden, for: .tabBar)
-            .toolbar {
-                // Reading settings, Save and Share, grouped together on the right.
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Text Settings", systemImage: "textformat.size") {
-                        showReadingSettings = true
-                    }
-                    .accessibilityHint("Changes the text size, font and spacing")
-                    SaveButton(article: article, story: foldedStory)
-                    ShareLink(item: article.articleURL, subject: Text(article.title)) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
+
+                // 4–6: the facts, both sides and the sources (then the extras).
+                foldSection
+
+                readFullArticleButton
+
+                Text("Summarised on-device by Apple Intelligence · Check sources")
+                    .font(EvenfoldTheme.Fonts.meta)
+                    .foregroundStyle(EvenfoldTheme.textTertiary)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+
+                // "Next Fold" (or "You're all caught up") at the very end.
+                if let upNext {
+                    nextCard(upNext)
                 }
             }
-            .fullScreenCover(isPresented: $showFullArticle) {
-                SafariView(url: article.articleURL)
-                    .ignoresSafeArea()
+            // No wider than 600 pt, centred (comfortable line lengths on iPad and in landscape).
+            .frame(maxWidth: EvenfoldTheme.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, EvenfoldTheme.screenPadding)
+            .padding(.bottom, EvenfoldTheme.gapHuge)
+        }
+        // Always open at the top, even while the Fold streams in and the page grows.
+        .defaultScrollAnchor(.top)
+        // Counts as read after 3 seconds here, or on reaching the end of the Fold.
+        .marksStoryAsRead(article.id, hasFold: isFolded)
+        .evenfoldScreen()
+        // Pulling up more than 90 pt past the end moves to the next Fold.
+        // (It measures how far the visible area goes past the bottom of the content.)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            let bottom = max(geometry.contentSize.height, geometry.containerSize.height)
+            return geometry.visibleRect.maxY - bottom > 90
+        } action: { _, isPulledPastEnd in
+            guard isPulledPastEnd, !hasRequestedNext, case .story = upNext else { return }
+            hasRequestedNext = true
+            onNext()
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        // Hide the tab bar while reading.
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            // Reading settings, Save and Share, grouped together on the right.
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Text Settings", systemImage: "textformat.size") {
+                    showReadingSettings = true
+                }
+                .accessibilityHint("Changes the text size, font and spacing")
+                SaveButton(article: article, story: foldedStory)
+                ShareLink(item: article.articleURL, subject: Text(article.title)) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
             }
-            .sheet(isPresented: $showReadingSettings) {
-                ReadingSettingsSheet()
-                    .evenfoldSheet()
-            }
-            .sheet(isPresented: $showExplainer) {
-                ExplainSimplySheet(article: article, summaryModel: summaryModel)
-                    .evenfoldSheet()
-            }
-            // Opened from Saved: show the saved Fold. Opened with "Unfold": start the Fold and scroll to it.
-            .task {
-                if let savedStory {
+        }
+        .fullScreenCover(isPresented: $showFullArticle) {
+            SafariView(url: article.articleURL)
+                .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showReadingSettings) {
+            ReadingSettingsSheet()
+                .evenfoldSheet()
+        }
+        .sheet(isPresented: $showExplainer) {
+            ExplainSimplySheet(article: article, summaryModel: summaryModel)
+                .evenfoldSheet()
+        }
+        // Opened from Saved: show the saved Fold. Opened with "Unfold": start the Fold and scroll to it.
+        .task {
+            if let savedStory {
+                // Made with the current fact rules (or Apple Intelligence can't make a new one): show it.
+                // A Fold saved with the old rules is made again once instead.
+                let isCurrent = savedStory.isFromUserText || savedStory.factsVersion == FoldStory.currentFactsVersion
+                if isCurrent || foldModel.unavailableReason != nil {
                     foldModel.showSaved(savedStory)
-                    return
+                } else {
+                    startUnfolding()
                 }
-                guard startsUnfolding, foldModel.state == .notFolded, foldModel.unavailableReason == nil else { return }
-                startUnfolding()
-                guard scrollsToFold else { return }
-                withAnimation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion)) {
-                    proxy.scrollTo(Self.foldSectionID, anchor: .top)
-                }
+                return
             }
-            // Starts the plain-words summary as soon as the page opens, so "Explain Simply" is quick.
-            .task {
-                await summaryModel.load(for: article)
-            }
-            // A left-side or right-side outlet's story opened without a centrist headline:
-            // look for a centre (or unknown-lean) outlet covering the same story.
-            .task {
-                guard article.neutralTitle == nil, shownHeadline == nil else { return }
-                let candidates = (try? await CombinedNewsService().coverageCandidates(for: "", in: article.country ?? .defaultCountry)) ?? []
-                let coverage = await StoryGrouper.sameStory(as: article, in: candidates)
-                lookedUpTitle = DailyFoldPicker.centristTitle(of: article, coverage: [article] + coverage)
-            }
+            guard startsUnfolding, foldModel.state == .notFolded, foldModel.unavailableReason == nil else { return }
+            startUnfolding()
+        }
+        // Starts the plain-words summary as soon as the page opens, so "Explain Simply" is quick.
+        .task {
+            await summaryModel.load(for: article)
+        }
+        // A left-side or right-side outlet's story opened without a centrist headline:
+        // look for a centre (or unknown-lean) outlet covering the same story.
+        .task {
+            guard article.neutralTitle == nil, shownHeadline == nil else { return }
+            let candidates = (try? await CombinedNewsService().coverageCandidates(for: "", in: article.country ?? .defaultCountry)) ?? []
+            let coverage = await StoryGrouper.sameStory(as: article, in: candidates)
+            lookedUpTitle = DailyFoldPicker.centristTitle(of: article, coverage: [article] + coverage)
         }
     }
 
@@ -315,17 +311,7 @@ struct ArticleDetailView: View {
     /// The article as a simple story (headline, summary as its one fact, no sides yet),
     /// so "How Europe sees it" can search for it before the Fold is ready.
     private var articleStory: FoldStory {
-        FoldStory(
-            id: article.id,
-            headline: article.title,
-            country: article.country ?? Country.with(code: selectedCountryCode),
-            category: article.category ?? "",
-            publishedAt: article.publishedAt ?? .now,
-            facts: article.summary.map { [$0] } ?? [],
-            leftSide: FoldSide(label: "", summary: "", sourceNames: []),
-            rightSide: FoldSide(label: "", summary: "", sourceNames: []),
-            sources: [Source(name: article.sourceName, url: article.articleURL, title: article.title)]
-        )
+        FoldStory(standInFor: article, country: Country.with(code: selectedCountryCode))
     }
 
     /// True once the finished Fold (with its own Sources) is showing.

@@ -26,6 +26,24 @@ struct NewsView: View {
     /// True while Today is on screen (not covered by a story page), so the 5-minute check only runs then.
     @State private var isOnScreen = false
 
+    /// The pages pushed on top of Today (e.g. a Fold), so a widget link can open one.
+    @State private var path = NavigationPath()
+
+    @Environment(\.modelContext) private var modelContext
+    /// Stories read in the last 7 days, stories hidden with "Not Interested", and saved stories.
+    @Query private var readStories: [ReadStory]
+    @Query private var hiddenStories: [HiddenStory]
+    @Query private var bookmarks: [Bookmark]
+    /// Muted topics (one per line), and the topics already offered for muting (see `MutedTopics`).
+    @AppStorage(MutedTopics.storageKey) private var mutedTopicsText = ""
+    @AppStorage(MutedTopics.offeredKey) private var offeredTopicsText = ""
+    /// The story just hidden, while the "Hidden · Undo" toast shows (for 4 seconds).
+    @State private var justHidden: Article?
+    /// Hides the toast after 4 seconds (restarted when another story is hidden).
+    @State private var toastTimer: Task<Void, Never>?
+    /// A topic to offer muting ("Show fewer Sport stories?"), after 3 hidden stories from it in 7 days.
+    @State private var muteSuggestion: String?
+
     /// Marks the top of the list, to scroll back up when the new stories are shown.
     private static let topID = "today-top"
 
@@ -44,7 +62,7 @@ struct NewsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: EvenfoldTheme.gapLarge) {
@@ -53,10 +71,26 @@ struct NewsView: View {
                     .id(Self.topID)
                     // Stories from slower feeds (and new stories) slide smoothly into place as they arrive.
                     .animation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion), value: viewModel.articleIDs)
+                    // A hidden story slides away (just fades with Reduce Motion).
+                    .animation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion), value: hiddenIDs)
                     .padding(.horizontal, EvenfoldTheme.screenPadding)
                     .padding(.bottom, EvenfoldTheme.gapHuge)
                 }
+                // (No `.swipeActionsContainer()` while row swipes are off: it was holding back vertical
+                // drags, which made scrolling pause. Add it back together with the swipes.)
                 .evenfoldScreen()
+                // "Hidden · Undo" at the bottom after "Not Interested".
+                .overlay(alignment: .bottom) {
+                    if let justHidden {
+                        hiddenToast(for: justHidden)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion), value: justHidden)
+                // Forget read and hidden stories older than 7 days.
+                .task {
+                    StoryMarks.removeOld(in: modelContext)
+                }
                 .navigationTitle("Today")
                 .toolbar {
                     // The uppercase date above the large "Today" title, and the "3 new" badge.
@@ -100,7 +134,11 @@ struct NewsView: View {
                         await viewModel.checkForNewStories()
                     }
                 }
-                .onAppear { isOnScreen = true }
+                // A Lock Screen widget asked for a Daily Fold: open it once the stories are here.
+            .onChange(of: LinkRouter.shared.pendingFoldID, initial: true) { openLinkedFold() }
+            .onChange(of: viewModel.articleIDs) { openLinkedFold() }
+            .onChange(of: viewModel.isFullyLoaded) { openLinkedFold() }
+            .onAppear { isOnScreen = true }
                 .onDisappear { isOnScreen = false }
                 // A Deep dive card on Today pushes that Deep dive.
                 .navigationDestination(for: DeepDiveRoute.self) { route in
@@ -131,6 +169,21 @@ struct NewsView: View {
         }
     }
 
+    /// Opens the Daily Fold a widget link asked for (`LinkRouter`), if it's in today's stories.
+    /// If it isn't any more (the news moved on), Today simply stays open.
+    private func openLinkedFold() {
+        guard let id = LinkRouter.shared.pendingFoldID, case .loaded(let articles) = viewModel.state else { return }
+        guard let article = articles.first(where: { $0.id == id }) else {
+            // Not here yet: wait for the rest of the feeds. Once they're all in, give up quietly.
+            if viewModel.isFullyLoaded { LinkRouter.shared.pendingFoldID = nil }
+            return
+        }
+        LinkRouter.shared.pendingFoldID = nil
+        // Start from Today itself, then open the Fold (unfolded straight away, like the Daily Fold card).
+        path = NavigationPath()
+        path.append(ArticleRoute(article: article, startsUnfolding: true))
+    }
+
     /// When a topic is picked, every story is in that topic.
     private var fallbackCategory: String? {
         selectedTopic == .all ? nil : selectedTopic.title
@@ -151,12 +204,12 @@ struct NewsView: View {
                     .font(EvenfoldTheme.Fonts.title)
                     .foregroundStyle(EvenfoldTheme.textPrimary)
                     .accessibilityAddTraits(.isHeader)
-                if viewModel.newStoryCount > 0 {
-                    NewStoriesBadge(count: viewModel.newStoryCount, action: onShowNew)
+                if unreadNewCount > 0 {
+                    NewStoriesBadge(count: unreadNewCount, action: onShowNew)
                         .transition(.scale.combined(with: .opacity))
                 }
             }
-            .animation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion), value: viewModel.newStoryCount)
+            .animation(EvenfoldTheme.Motion.animation(EvenfoldTheme.Motion.standard, reduceMotion: reduceMotion), value: unreadNewCount)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -226,6 +279,27 @@ struct NewsView: View {
             } description: {
                 Text(emptyMessage)
             } actions: {
+                // A topic with no stories: offer a way out, because the topic menu above the
+                // stories isn't shown when there are none. (Picking a topic reloads the news.)
+                if selectedTopic != .all {
+                    Button("Show all news") {
+                        selectedTopic = .all
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(EvenfoldTheme.buttonPrimary)
+                    .foregroundStyle(EvenfoldTheme.buttonPrimaryText)
+
+                    Menu {
+                        Picker("Topic", selection: $selectedTopic) {
+                            ForEach(Topic.allCases.filter { $0 != selectedTopic }) { topic in
+                                Label(topic.title, systemImage: topic.symbol).tag(topic)
+                            }
+                        }
+                    } label: {
+                        Label("Choose another topic", systemImage: "line.3.horizontal.decrease")
+                    }
+                    .buttonStyle(.glass)
+                }
                 Button("Refresh") {
                     Task { await viewModel.loadNews(countryCode: selectedCountryCode, topic: selectedTopic) }
                 }
@@ -254,8 +328,10 @@ struct NewsView: View {
     /// The time filter, the Daily Fold card, then "More Folds" in time sections.
     @ViewBuilder
     private func loadedFeed(_ allArticles: [Article]) -> some View {
+        // Hidden ("Not Interested") and muted-topic stories are left out.
+        let wanted = allArticles.filter(isWanted)
         // ◐ on: only the stories that open with Side A / Side B.
-        let articles = bothSidesOnly ? allArticles.filter(viewModel.hasBothSides) : allArticles
+        let articles = bothSidesOnly ? wanted.filter(viewModel.hasBothSides) : wanted
         // The Daily Fold is the story covered by the most outlets (ideally from all sides), see `DailyFoldPicker`.
         // With "Both sides" picked, it's the top two-sided story if the Daily Fold itself isn't.
         let heroArticle = viewModel.dailyArticle.flatMap { daily in articles.contains(daily) ? daily : nil } ?? articles.first
@@ -287,18 +363,37 @@ struct NewsView: View {
                     if let dailyFold {
                         FoldedCard(story: dailyFold.story, imageURL: dailyFold.article.imageURL)
                             .showingBothSides(viewModel.hasBothSides(heroArticle))
+                            .markedRead(readIDs.contains(heroArticle.id))
                     } else {
                         FoldedCard(article: heroArticle, fallbackCategory: fallbackCategory)
                             .showingBothSides(viewModel.hasBothSides(heroArticle))
+                            .markedRead(readIDs.contains(heroArticle.id))
                     }
                 }
                 .matchedTransitionSource(id: heroArticle.id, in: storyTransition)
             }
             .buttonStyle(.evenfoldCard)
+            // Long-press for the preview and actions (no swipes: it's a card, not a row).
+            .storyActions(
+                article: heroArticle,
+                story: viewModel.foldedStories[heroArticle.id],
+                isRead: readIDs.contains(heroArticle.id),
+                isSaved: savedIDs.contains(heroArticle.id),
+                fallbackCategory: fallbackCategory,
+                allowsSwipes: false,
+                onOpen: { path.append(ArticleRoute(article: heroArticle, startsUnfolding: true, queue: readingOrder)) },
+                onHide: { hide(heroArticle) }
+            )
         }
 
         // Big ongoing stories (Evenfold+). Hidden when there aren't any.
         DeepDivesRow()
+
+        // "Show fewer Sport stories?" after 3 hidden stories from one topic (offered once per topic).
+        if let topic = muteSuggestion {
+            muteSuggestionCard(for: topic)
+                .transition(.opacity)
+        }
 
         VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
             SectionHeader(title: "More Folds") {
@@ -340,11 +435,121 @@ struct NewsView: View {
                 hasBothSides: viewModel.hasBothSides(article),
                 publishedAt: article.publishedAt,
                 isTimeEstimated: article.isTimeEstimated == true,
-                isDimmed: isDimmed
+                isDimmed: isDimmed,
+                isRead: readIDs.contains(article.id)
             )
             .matchedTransitionSource(id: article.id, in: storyTransition)
         }
         .buttonStyle(.evenfoldRow)
+        // Long-press for the preview, swipe for Save / Not Interested / Read.
+        .storyActions(
+            article: article,
+            story: viewModel.foldedStories[article.id],
+            isRead: readIDs.contains(article.id),
+            isSaved: savedIDs.contains(article.id),
+            fallbackCategory: fallbackCategory,
+            // Swipes are off for now: in testing they grabbed vertical drags and made scrolling
+            // stutter. Long-press (and VoiceOver) still offer every action.
+            allowsSwipes: false,
+            onOpen: { path.append(ArticleRoute(article: article, queue: queue)) },
+            onHide: { hide(article) }
+        )
+    }
+
+    // MARK: - Read, saved and hidden stories
+
+    private var readIDs: Set<String> { Set(readStories.map(\.storyID)) }
+    private var hiddenIDs: Set<String> { Set(hiddenStories.map(\.storyID)) }
+    private var savedIDs: Set<String> { Set(bookmarks.map(\.id)) }
+
+    /// False for stories hidden with "Not Interested" and stories from a muted topic.
+    private func isWanted(_ article: Article) -> Bool {
+        guard !hiddenIDs.contains(article.id) else { return false }
+        guard let topic = article.category else { return true }
+        return !MutedTopics.list(mutedTopicsText).contains(topic)
+    }
+
+    /// The "3 new" badge only counts new stories the person hasn't read or hidden.
+    private var unreadNewCount: Int {
+        viewModel.newStoryIDs.filter { !readIDs.contains($0) && !hiddenIDs.contains($0) }.count
+    }
+
+    /// "Not Interested": hides the story (it slides away), shows "Hidden · Undo" for 4 seconds,
+    /// and after 3 hidden stories from one topic in 7 days, offers to mute that topic (once).
+    private func hide(_ article: Article) {
+        let topic = article.category ?? fallbackCategory
+        StoryMarks.hide(article.id, topic: topic, in: modelContext)
+        justHidden = article
+
+        toastTimer?.cancel()
+        toastTimer = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            justHidden = nil
+        }
+
+        if let topic,
+           !MutedTopics.list(mutedTopicsText).contains(topic),
+           !MutedTopics.list(offeredTopicsText).contains(topic),
+           StoryMarks.hiddenCount(topic: topic, in: modelContext) >= StoryMarks.hidesBeforeMuteSuggestion {
+            offeredTopicsText = MutedTopics.adding(topic, to: offeredTopicsText)
+            muteSuggestion = topic
+        }
+    }
+
+    /// The small glass "Hidden · Undo" capsule at the bottom.
+    private func hiddenToast(for article: Article) -> some View {
+        HStack(spacing: EvenfoldTheme.gapMedium) {
+            Text("Hidden")
+                .foregroundStyle(EvenfoldTheme.textSecondary)
+            Button("Undo") {
+                StoryMarks.unhide(article.id, in: modelContext)
+                toastTimer?.cancel()
+                justHidden = nil
+            }
+            .fontWeight(.semibold)
+            .foregroundStyle(EvenfoldTheme.textPrimary)
+        }
+        .font(EvenfoldTheme.Fonts.body)
+        .padding(.horizontal, EvenfoldTheme.cardPadding)
+        .frame(minHeight: 44)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.bottom, EvenfoldTheme.gapMedium)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Story hidden")
+        .accessibilityAction(named: "Undo") {
+            StoryMarks.unhide(article.id, in: modelContext)
+            justHidden = nil
+        }
+    }
+
+    /// "Show fewer Sport stories?" with "Mute Sport" and "No thanks".
+    private func muteSuggestionCard(for topic: String) -> some View {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
+            Text("Show fewer \(topic) stories?")
+                .font(EvenfoldTheme.Fonts.rowTitle)
+                .foregroundStyle(EvenfoldTheme.textPrimary)
+            Text("You've hidden a few \(topic) stories this week. You can unmute it any time in Settings.")
+                .font(EvenfoldTheme.Fonts.meta)
+                .foregroundStyle(EvenfoldTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: EvenfoldTheme.gapSmall) {
+                Button("Mute \(topic)") {
+                    mutedTopicsText = MutedTopics.adding(topic, to: mutedTopicsText)
+                    muteSuggestion = nil
+                }
+                .buttonStyle(.glassProminent)
+                .tint(EvenfoldTheme.buttonPrimary)
+                .foregroundStyle(EvenfoldTheme.buttonPrimaryText)
+
+                Button("No thanks") {
+                    muteSuggestion = nil
+                }
+                .buttonStyle(.glass)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .evenfoldCard()
     }
 
     private var emptyMessage: String {

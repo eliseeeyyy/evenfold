@@ -21,6 +21,8 @@ struct StoryRow: View {
     var isTimeEstimated = false
     /// Slightly dimmer headline (85%), for older sections like "Earlier Today".
     var isDimmed = false
+    /// True once the person has read the story: a dimmer headline (85%) and a small checkmark by the time.
+    var isRead = false
 
     /// The photo's size, growing a little with Dynamic Type.
     @ScaledMetric(relativeTo: .headline) private var thumbnailSize: CGFloat = 72
@@ -30,7 +32,7 @@ struct StoryRow: View {
             VStack(alignment: .leading, spacing: EvenfoldTheme.gapTiny) {
                 Text(headline)
                     .font(EvenfoldTheme.Fonts.rowTitle)
-                    .foregroundStyle(EvenfoldTheme.textPrimary.opacity(isDimmed ? 0.85 : 1))
+                    .foregroundStyle(EvenfoldTheme.textPrimary.opacity(isDimmed || isRead ? 0.85 : 1))
                     .multilineTextAlignment(.leading)
                     .lineLimit(3)
 
@@ -55,8 +57,16 @@ struct StoryRow: View {
 
             // On the right: how long ago, then the photo (or a chevron).
             VStack(alignment: .trailing, spacing: EvenfoldTheme.gapSmall) {
-                if let publishedAt {
-                    TimeLabel(date: publishedAt, isEstimated: isTimeEstimated)
+                HStack(spacing: EvenfoldTheme.gapTiny) {
+                    if isRead {
+                        Image(systemName: "checkmark")
+                            .font(EvenfoldTheme.Fonts.note)
+                            .foregroundStyle(EvenfoldTheme.textTertiary)
+                            .accessibilityHidden(true)
+                    }
+                    if let publishedAt {
+                        TimeLabel(date: publishedAt, isEstimated: isTimeEstimated)
+                    }
                 }
                 if let imageURL {
                     // The normal-size photo: plenty for a small square, and much lighter to scroll.
@@ -75,8 +85,9 @@ struct StoryRow: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
-        // VoiceOver reads the row as one item.
+        // VoiceOver reads the row as one item, and says "Read" for read stories.
         .accessibilityElement(children: .combine)
+        .accessibilityValue(isRead ? Text("Read") : Text(verbatim: ""))
     }
 }
 
@@ -140,8 +151,12 @@ struct SectionHeader<Trailing: View>: View {
 }
 
 extension SectionHeader where Trailing == EmptyView {
+    /// A header with nothing on the right.
+    /// (Sets the properties directly rather than passing `{ EmptyView() }`, which Xcode
+    /// previews can't compile.)
     init(_ title: LocalizedStringKey) {
-        self.init(title: title) { EmptyView() }
+        self.title = title
+        self.trailing = EmptyView()
     }
 }
 
@@ -209,4 +224,18 @@ extension Date {
     }
     .evenfoldScreen()
     .preferredColorScheme(.light)
+}
+
+#Preview("StoryRow · read and unread") {
+    ScrollView {
+        CardGroup(cornerRadius: 22) {
+            StoryRow(headline: "Central bank holds interest rates at 4%", meta: "Economy · The Guardian",
+                     publishedAt: .now.addingTimeInterval(-40 * 60))
+            StoryRow(headline: "Storm warning issued for the west coast", meta: "Weather · Sky News",
+                     publishedAt: .now.addingTimeInterval(-25 * 60), isRead: true)
+        }
+        .padding(EvenfoldTheme.screenPadding)
+    }
+    .evenfoldScreen()
+    .preferredColorScheme(.dark)
 }
