@@ -1,0 +1,310 @@
+// Evenfold's server: a Cloudflare Worker.
+//
+// It does two things:
+// - `scheduled`: every 15 minutes (the Cron Trigger in wrangler.jsonc) it collects news (collect.ts),
+//   then makes Folds of the biggest new or changed stories with Claude Haiku (make.ts), and from
+//   06:00 UK time it picks each country's Daily Fold.
+// - `fetch`: it answers the app's requests:
+//     GET  /v1/folds?country=gb   → that country's Folds from the last 24 hours, newest first
+//     GET  /v1/folds/{id}         → one Fold
+//     GET  /v1/stories?country=gb → that country's stories, newest first (at most 100)
+//     GET  /v1/health             → the last collection, and today's Folds, Claude requests, tokens and cost
+//     POST /v1/admin/run          → runs the 15-minute job now (needs the admin key, for testing)
+//
+// Every request needs the header "X-Evenfold-Key" (the APP_KEY secret), or it gets 401.
+// Each IP address can make at most 60 requests a minute, or it gets 429.
+// Answers are kept for 60 seconds, so many people opening the app at once don't each ask the database.
+import { pricePerMillion, dailyRequestCap } from "./claude";
+import { collect } from "./collect";
+import { countryCodes } from "./feeds";
+import { makeFolds, pickDailyFolds, type FoldEnv } from "./make";
+import { ukDate } from "./time";
+
+export interface Env extends FoldEnv {
+  /** The D1 database (see wrangler.jsonc). */
+  DB: D1Database;
+  /** Secret: the value the app sends in "X-Evenfold-Key". */
+  APP_KEY?: string;
+  /** Secret: the value for "X-Evenfold-Admin-Key", to run the job by hand. */
+  ADMIN_KEY?: string;
+  /** Cloudflare's rate limiter (see wrangler.jsonc): 60 requests a minute per IP address. */
+  RATE_LIMITER?: RateLimit;
+}
+
+/** How long an answer can be reused, in seconds. */
+const cacheSeconds = 60;
+const hour = 60 * 60 * 1000;
+
+/**
+ * Answers saved in this Worker's memory for 60 seconds, by address.
+ * (Cloudflare's own Cache API doesn't work on workers.dev addresses, so the Worker keeps its own.)
+ * On top of that, the Cache-Control header lets the phone reuse answers too.
+ */
+const recentAnswers = new Map<string, { body: string; savedAt: number }>();
+
+function json(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      // "private": only the phone keeps a copy, not shared caches (the answers need a key).
+      "Cache-Control": status === 200 ? `private, max-age=${cacheSeconds}` : "no-store",
+    },
+  });
+}
+
+function error(message: string, status: number): Response {
+  return json(JSON.stringify({ error: message }), status);
+}
+
+/** The answer for this address from the last 60 seconds, or a fresh one (which is then saved). */
+async function cached(key: string, make: () => Promise<unknown>): Promise<Response> {
+  const saved = recentAnswers.get(key);
+  if (saved && Date.now() - saved.savedAt < cacheSeconds * 1000) {
+    return json(saved.body);
+  }
+  const result = await make();
+  if (result === null) return error("Not found.", 404);
+  const body = JSON.stringify(result);
+  recentAnswers.set(key, { body, savedAt: Date.now() });
+  return json(body);
+}
+
+/**
+ * True if the header holds the expected secret. Compared in constant time, so the answer's
+ * timing doesn't give away how much of a guess was right. A missing secret never matches.
+ */
+function hasKey(request: Request, header: string, secret: string | undefined): boolean {
+  const given = request.headers.get(header);
+  if (!secret || !given) return false;
+  const encoder = new TextEncoder();
+  const a = encoder.encode(given);
+  const b = encoder.encode(secret);
+  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
+}
+
+// MARK: - Folds
+
+interface FoldRow {
+  id: string;
+  country: string;
+  fold_json: string;
+  sources: string;
+  outlet_count: number;
+  latest_story_at: number;
+  model: string;
+  created_at: number;
+  updated_at: number;
+}
+
+/** A Fold as the app gets it. */
+function foldJSON(row: FoldRow, dailyID: string | null) {
+  const fold = JSON.parse(row.fold_json);
+  const side = (content: { label: string; summary: string } | null, outlets: string[]) =>
+    content ? { label: content.label, summary: content.summary, outlets } : null;
+  return {
+    id: row.id,
+    country: row.country,
+    isDaily: row.id === dailyID,
+    neutralHeadline: fold.neutralHeadline,
+    inShort: fold.inShort,
+    category: fold.category,
+    facts: fold.facts,
+    sideA: side(fold.sideA, fold.sideAOutlets),
+    sideB: side(fold.sideB, fold.sideBOutlets),
+    wordsTheyUsed: fold.wordsTheyUsed,
+    whyItMatters: fold.whyItMatters,
+    hardTerms: fold.hardTerms,
+    isInternational: fold.isInternational,
+    sources: JSON.parse(row.sources),
+    outletCount: row.outlet_count,
+    latestStoryAt: new Date(row.latest_story_at).toISOString(),
+    model: row.model,
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  };
+}
+
+/** The country's newest Daily Fold pick (today's, or yesterday's before 06:00). */
+async function dailyFoldID(db: D1Database, country: string): Promise<string | null> {
+  const row = await db
+    .prepare("SELECT fold_id FROM daily_folds WHERE country = ? ORDER BY day DESC LIMIT 1")
+    .bind(country)
+    .first<{ fold_id: string }>();
+  return row?.fold_id ?? null;
+}
+
+/** GET /v1/folds?country=gb: the last 24 hours' Folds (and the Daily Fold), newest first. */
+async function folds(db: D1Database, country: string) {
+  const dailyID = await dailyFoldID(db, country);
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM folds WHERE country = ? AND status = 'ok' AND (latest_story_at >= ? OR id = ?)
+       ORDER BY latest_story_at DESC`,
+    )
+    .bind(country, Date.now() - 24 * hour, dailyID ?? "")
+    .all<FoldRow>();
+  return { country, count: results.length, folds: results.map((row) => foldJSON(row, dailyID)) };
+}
+
+/** GET /v1/folds/{id}, or `null` if there's no such Fold. */
+async function fold(db: D1Database, id: string) {
+  const row = await db.prepare("SELECT * FROM folds WHERE id = ? AND status = 'ok'").bind(id).first<FoldRow>();
+  if (!row) return null;
+  return foldJSON(row, await dailyFoldID(db, row.country));
+}
+
+// MARK: - Stories (step 1)
+
+/** GET /v1/stories?country=gb */
+async function stories(db: D1Database, country: string) {
+  const { results } = await db
+    .prepare(
+      `SELECT id, country, outlet, lean, kind, title, description, link, image_url, category, is_world, published_at, collected_at
+       FROM stories WHERE country = ? ORDER BY published_at DESC LIMIT 100`,
+    )
+    .bind(country)
+    .all<Record<string, string | number | null>>();
+  return {
+    country,
+    count: results.length,
+    stories: results.map((row) => ({
+      id: row.id,
+      country: row.country,
+      outlet: row.outlet,
+      lean: row.lean,
+      kind: row.kind,
+      title: row.title,
+      description: row.description,
+      link: row.link,
+      imageURL: row.image_url,
+      category: row.category,
+      isWorld: row.is_world === 1,
+      publishedAt: new Date(row.published_at as number).toISOString(),
+      collectedAt: new Date(row.collected_at as number).toISOString(),
+    })),
+  };
+}
+
+// MARK: - Health
+
+/** GET /v1/health */
+async function health(db: D1Database) {
+  const lastRun = await db.prepare("SELECT * FROM runs ORDER BY id DESC LIMIT 1").first<Record<string, string | number>>();
+  const { results: perCountry } = await db
+    .prepare("SELECT country, COUNT(*) AS stories FROM stories GROUP BY country ORDER BY country")
+    .all<{ country: string; stories: number }>();
+  const minutesAgo = lastRun ? Math.round((Date.now() - (lastRun.finished_at as number)) / 60_000) : null;
+
+  const today = ukDate();
+  const usage = await db
+    .prepare("SELECT * FROM claude_usage WHERE day = ?")
+    .bind(today)
+    .first<{ requests: number; input_tokens: number; output_tokens: number; folds_made: number; folds_failed: number }>();
+  const inputTokens = usage?.input_tokens ?? 0;
+  const outputTokens = usage?.output_tokens ?? 0;
+  const { results: foldsPerCountry } = await db
+    .prepare("SELECT country, COUNT(*) AS folds FROM folds WHERE status = 'ok' GROUP BY country ORDER BY country")
+    .all<{ country: string; folds: number }>();
+
+  return {
+    // "ok" if news was collected in the last 30 minutes (two runs), otherwise something is wrong.
+    status: minutesAgo !== null && minutesAgo <= 30 ? "ok" : "stale",
+    lastCollection: lastRun
+      ? {
+          finishedAt: new Date(lastRun.finished_at as number).toISOString(),
+          minutesAgo,
+          tookSeconds: Math.round(((lastRun.finished_at as number) - (lastRun.started_at as number)) / 100) / 10,
+          feeds: lastRun.feeds_total,
+          feedsFailed: lastRun.feeds_failed,
+          storiesFound: lastRun.stories_found,
+          storiesNew: lastRun.stories_new,
+          failedFeeds: JSON.parse(lastRun.failed_feeds as string),
+        }
+      : null,
+    totalStories: perCountry.reduce((total, row) => total + row.stories, 0),
+    storiesPerCountry: Object.fromEntries(perCountry.map((row) => [row.country, row.stories])),
+    // Today's Claude use (UK day). The cap resets at midnight UK time.
+    today: {
+      day: today,
+      foldsMade: usage?.folds_made ?? 0,
+      foldsSkipped: usage?.folds_failed ?? 0,
+      claudeRequests: usage?.requests ?? 0,
+      claudeRequestCap: dailyRequestCap,
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+      estimatedCostUSD:
+        Math.round(((inputTokens * pricePerMillion.input + outputTokens * pricePerMillion.output) / 1_000_000) * 10_000) / 10_000,
+    },
+    foldsPerCountry: Object.fromEntries(foldsPerCountry.map((row) => [row.country, row.folds])),
+  };
+}
+
+// MARK: - The job
+
+/** The 15-minute job: collect the news, make Folds, and pick the Daily Fold from 06:00 UK time. */
+async function runJob(env: Env) {
+  const collection = await collect(env.DB);
+  const folds = await makeFolds(env);
+  const daily = await pickDailyFolds(env);
+  return { collection, folds, daily };
+}
+
+export default {
+  /** Answers web requests from the app (and from your Terminal). */
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    // At most 60 requests a minute from one IP address.
+    if (env.RATE_LIMITER) {
+      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const { success } = await env.RATE_LIMITER.limit({ key: ip });
+      if (!success) return error("Too many requests. Please wait a minute.", 429);
+    }
+
+    try {
+      // Running the job by hand (for testing): only with the admin key.
+      if (url.pathname === "/v1/admin/run") {
+        if (request.method !== "POST") return error("Use POST.", 405);
+        if (!hasKey(request, "X-Evenfold-Admin-Key", env.ADMIN_KEY)) return error("Missing or wrong admin key.", 401);
+        return json(JSON.stringify(await runJob(env), null, 2));
+      }
+
+      if (request.method !== "GET") return error("Only GET requests are supported.", 405);
+      // Everything else needs the app's key.
+      if (!hasKey(request, "X-Evenfold-Key", env.APP_KEY)) return error("Missing or wrong X-Evenfold-Key.", 401);
+
+      if (url.pathname === "/v1/folds") {
+        const country = (url.searchParams.get("country") ?? "").toLowerCase();
+        if (!countryCodes.has(country) || country === "europe") {
+          return error("Unknown country. Use a two-letter code like ?country=gb.", 400);
+        }
+        return cached(`folds:${country}`, () => folds(env.DB, country));
+      }
+      const foldMatch = url.pathname.match(/^\/v1\/folds\/([\w-]+)$/);
+      if (foldMatch) {
+        return cached(`fold:${foldMatch[1]}`, () => fold(env.DB, foldMatch[1]));
+      }
+      if (url.pathname === "/v1/stories") {
+        const country = (url.searchParams.get("country") ?? "").toLowerCase();
+        if (!countryCodes.has(country)) {
+          return error("Unknown country. Use a two-letter code like ?country=gb, or ?country=europe.", 400);
+        }
+        return cached(`stories:${country}`, () => stories(env.DB, country));
+      }
+      if (url.pathname === "/v1/health") {
+        return cached("health", () => health(env.DB));
+      }
+      return error("Not found. Try /v1/health, /v1/folds?country=gb or /v1/stories?country=gb", 404);
+    } catch (caught) {
+      console.error("[API]", caught);
+      return error("Something went wrong on the server.", 500);
+    }
+  },
+
+  /** Runs every 15 minutes (the Cron Trigger): collects the news, then makes Folds. */
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runJob(env));
+  },
+} satisfies ExportedHandler<Env>;

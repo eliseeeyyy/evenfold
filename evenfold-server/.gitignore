@@ -1,0 +1,12 @@
+# Installed tools (re-created with `npm install`)
+node_modules/
+
+# Wrangler's local files: the local test database and build output
+.wrangler/
+dist/
+
+# Local secrets. Never commit these. (Real secrets go in `wrangler secret put NAME`.)
+.dev.vars
+.dev.vars.*
+.env
+.env.*
