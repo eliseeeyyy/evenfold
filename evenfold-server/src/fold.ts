@@ -72,6 +72,10 @@ Prefer facts reported by at least 2 different outlets.
 - No opinions, predictions, or claims about what "would be better". No conditional phrases such as \
 "would be", "should", "could be" or "better if". No loaded words such as "slumped", "firmly" or "slammed".
 - If someone made a claim, write it as "X said that…".
+- Each fact must describe what happened in this story, or what someone said or did in it. \
+Never write facts about the news coverage itself (for example "Both outlets reported…" or \
+"The remarks were reported by…"), and never write plain background facts (for example \
+"X is the head of MI6"). Put background like that into hardTerms instead.
 - sideA describes how the left-leaning outlets frame the story, and sideB how the right-leaning outlets \
 frame it, each with a short label and 2 or 3 sentences, fairly and in the same calm tone. \
 When you are told there are no outlets on both sides, set sideA and sideB to null.
@@ -80,8 +84,9 @@ different words for the same thing, for example "reform" and "cuts". Copy each w
 as it appears in that side's headlines. Never invent or reword them. If there are no clear pairs, or no \
 outlets on both sides, leave the list empty.
 - whyItMatters: one neutral sentence on why the story matters to people in the country, or null if it isn't clear.
-- hardTerms: up to 4 words or short phrases from your briefing that a 15-year-old might not know, \
-for example "coalition" or "referendum", each with a one-sentence neutral meaning.
+- hardTerms: up to 4 words, short phrases, people or organisations from your briefing that a 15-year-old \
+might not know, for example "coalition", "referendum" or a person's job ("Blaise Metreweli": the head of MI6, \
+the UK's foreign intelligence service), each with a one-sentence neutral explanation. This is where background goes.
 - isInternational: true if the story is mainly about events outside the outlets' country.
 - isSameEvent: true only if every article reports the same specific event: the same incident, \
 announcement, decision or speech. Related events on the same topic are different events. For example, \
@@ -124,8 +129,11 @@ export type FoldResult =
   | { ok: true; fold: CheckedFold; outlets: string[]; inputTokens: number; outputTokens: number }
   | { ok: false; reason: string; inputTokens: number; outputTokens: number };
 
-/** How much Claude thinks first: "low" for normal Folds, "medium" for each country's Daily Fold. */
-export type Effort = "low" | "medium";
+/**
+ * The version of the instructions and checks. Folds made with an older version are remade once.
+ * 1: first version. 2: effort "medium" for every Fold, and no facts about the coverage or plain background.
+ */
+export const promptVersion = 2;
 
 /** The question for Claude: the articles, and which outlets are on each side. */
 function promptFor(country: string, articles: ReturnType<typeof articlesFor>) {
@@ -162,7 +170,6 @@ export async function makeFold(
   db: D1Database,
   country: string,
   group: StoryGroup,
-  effort: Effort = "low",
 ): Promise<FoldResult> {
   let articles: ReturnType<typeof articlesFor> = articlesFor(group);
   let prompt: ReturnType<typeof promptFor> = promptFor(country, articles);
@@ -190,12 +197,13 @@ export async function makeFold(
       {
         model,
         max_tokens: 8000,
-        // Haiku 5.5 thinks before answering; "low" keeps that short (cheaper), "medium" thinks more.
-        output_config: { effort, format: zodOutputFormat(FoldAnswer) },
+        // Haiku 5.5 thinks before answering. "medium" was clearly more accurate than "low" in testing
+        // (fewer failed checks, no off-topic facts), for about 30% more per Fold.
+        output_config: { effort: "medium", format: zodOutputFormat(FoldAnswer) },
         system: instructions,
         messages: [{ role: "user", content }],
       },
-      `${label} · round ${round} · ${effort}`,
+      `${label} · round ${round}`,
     );
     inputTokens += response.usage.input_tokens;
     outputTokens += response.usage.output_tokens;
@@ -223,7 +231,7 @@ export async function makeFold(
     }
 
     const fold = tidied(answer, articles, hasBothSides, leftOutlets, rightOutlets);
-    problems = problemsWith(fold, sourceTexts);
+    problems = problemsWith(fold, sourceTexts, articles.map((article) => article.outlet));
     if (problems.length === 0) {
       return { ok: true, fold, outlets: articles.map((article) => article.outlet), inputTokens, outputTokens };
     }
@@ -272,8 +280,18 @@ function tidied(
   };
 }
 
+/**
+ * True if a fact is about the news coverage rather than the story: it mentions "outlets",
+ * or names two or more of the story's outlets (e.g. "Both the Daily Mail and i News reported…").
+ */
+function isAboutCoverage(fact: string, outlets: string[]): boolean {
+  const lower = fact.toLowerCase();
+  if (/\boutlets?\b/.test(lower)) return true;
+  return outlets.filter((outlet) => lower.includes(outlet.toLowerCase())).length >= 2;
+}
+
 /** Everything wrong with the Fold, as reasons Claude can act on. Empty if it's fine. */
-function problemsWith(fold: CheckedFold, sources: string[]): string[] {
+function problemsWith(fold: CheckedFold, sources: string[], outlets: string[]): string[] {
   const problems: string[] = [];
   const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
@@ -290,6 +308,9 @@ function problemsWith(fold: CheckedFold, sources: string[]): string[] {
     const problem = factProblem(fact, sources);
     if (problem) problems.push(`fact ${index + 1} ("${fact}"): ${problem}`);
     if (words(fact) > 20) problems.push(`fact ${index + 1} has ${words(fact)} words (must be under 20)`);
+    if (isAboutCoverage(fact, outlets)) {
+      problems.push(`fact ${index + 1} ("${fact}") is about the news coverage, not about what happened`);
+    }
   });
 
   for (const [name, side] of [["sideA", fold.sideA], ["sideB", fold.sideB]] as const) {
