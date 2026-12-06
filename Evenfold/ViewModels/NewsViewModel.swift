@@ -96,6 +96,12 @@ final class NewsViewModel {
     func checkForNewStories() async {
         guard case .loaded(let shown) = state, let countryCode = shownCountryCode else { return }
         let topic = shownTopic
+        // New Folds from the server too (downloaded only if the saved ones are older than 15 minutes).
+        await ServerFolds.shared.load(countryCode)
+        if countryCode == shownCountryCode {
+            refreshFoldedStories()
+            applyServerDailyFold(countryCode)
+        }
         guard let latest = try? await service.fetchTopHeadlines(
             for: Country.with(code: countryCode), topic: topic, refresh: true, onUpdate: { _ in }
         ), !Task.isCancelled, countryCode == shownCountryCode, topic == shownTopic else { return }
@@ -166,6 +172,14 @@ final class NewsViewModel {
         neutralTitles = savedPick?.neutralTitles ?? neutralTitles
         bothSidesIDs = Set(savedPick?.bothSides ?? Array(bothSidesIDs))
         isPickingDailyFold = topic == .all && savedPick == nil
+
+        // The server's Folds load alongside the headlines: saved ones at once, new ones in the background.
+        Task {
+            await ServerFolds.shared.load(countryCode)
+            guard countryCode == self.shownCountryCode else { return }
+            self.refreshFoldedStories()
+            self.applyServerDailyFold(countryCode)
+        }
 
         do {
             let country = Country.with(code: countryCode)
@@ -284,16 +298,46 @@ final class NewsViewModel {
 
         // Keep the saved pick if it's still in the list; otherwise use the new one.
         let kept = articles.first { $0.id == dailyArticleID }
-        let pick = kept ?? result.choice?.article
+        var pick = kept ?? result.choice?.article
         dailyArticleID = pick?.id
         if let choice = result.choice, kept == nil {
             newsLog("Daily Fold for \(country.code): \"\(choice.article.title)\" · \(choice.outlets.count) outlets\(choice.coversAllSides ? ", all sides" : "") \(choice.outlets)")
+        }
+        // The server's Daily Fold wins whenever there is one (the pick above is the offline backup).
+        if let serverPick = applyServerDailyFold(country.code) {
+            pick = serverPick
         }
         updateWidgetSnapshot()
         if let pick, hasFullPool {
             Self.savedPicks.save(SavedPick(articleID: pick.id, neutralTitles: result.neutralTitles, bothSides: Array(result.bothSides)), for: country.code)
         }
         return pick.map { pick in withNeutralTitles([pick])[0] }
+    }
+
+    /// Puts the server's Daily Fold at the top of Today, if the server picked one for this country.
+    /// If none of its outlets' articles is in the list, a headline made from the Fold is added.
+    /// Returns the Daily Fold's headline, or `nil` if the server has none (then the phone's pick stays).
+    @discardableResult
+    private func applyServerDailyFold(_ countryCode: String) -> Article? {
+        guard shownTopic == .all, case .loaded(var list) = state,
+              let daily = ServerFolds.shared.dailyFold(for: countryCode) else { return nil }
+        let article: Article
+        if let match = list.first(where: { ServerFolds.shared.fold(daily.fold, covers: $0) }) {
+            article = match
+        } else if let made = daily.fold.article {
+            article = made
+            list.insert(made, at: 0)
+            state = .loaded(list)
+        } else {
+            return nil
+        }
+        if dailyArticleID != article.id {
+            serverLog("\(countryCode): Daily Fold from the server: \"\(daily.story.headline)\"")
+        }
+        dailyArticleID = article.id
+        isPickingDailyFold = false
+        refreshFoldedStories()
+        return article
     }
 
     /// Looks up which stories on screen already have a saved Fold

@@ -65,6 +65,11 @@ nonisolated struct FoldStory: Identifiable, Hashable, Codable {
     /// Version 2: facts are checked (complete sentences, own words, no loaded words) before showing.
     static let currentFactsVersion = 2
 
+    /// "Why it matters": one sentence on why the story matters to readers (server Folds only).
+    var whyItMatters: String? = nil
+    /// True if the story is mainly about events abroad (server Folds only). `nil` when unknown.
+    var isInternational: Bool? = nil
+
     /// True when the second side was written by Apple Intelligence because no other outlet
     /// covers the story (for the person's own text, or a story only one outlet reports).
     var hasAIPerspective: Bool {

@@ -342,6 +342,14 @@ struct NewsView: View {
         let shownStories = TimeSectionsView<EmptyView>.grouped(moreStories, now: .now, showing: timeFilter.sections).flatMap(\.articles)
         let readingOrder = (heroArticle.map { [$0] } ?? []) + shownStories
 
+        // The server can't be reached: a quiet note (the saved and on-device Folds still show).
+        if ServerFolds.shared.isConfigured && ServerFolds.shared.isOffline {
+            Label("Offline — showing saved Folds", systemImage: "wifi.slash")
+                .font(EvenfoldTheme.Fonts.note)
+                .foregroundStyle(EvenfoldTheme.textTertiary)
+                .frame(maxWidth: .infinity)
+        }
+
         // The time filter: All / 30 min / 1 hour / Today. It only changes the sections below,
         // never the Daily Fold card.
         Picker("Time", selection: $timeFilter) {

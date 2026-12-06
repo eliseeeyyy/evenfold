@@ -199,9 +199,8 @@ struct AppleIntelligenceFoldService: FoldService {
             generated.isSameEvent,
             !headline.isEmpty,
             // The neutral headline must be the model's own words, never an outlet's headline.
-            !articles.contains(where: { $0.title.caseInsensitiveCompare(headline) == .orderedSame }),
-            // No facts is fine (they were all rejected: only "In short" is shown); one alone is not.
-            facts.isEmpty || facts.count >= 2
+            // Any number of facts is fine: 1 is shown on its own, and none shows only "In short".
+            !articles.contains(where: { $0.title.caseInsensitiveCompare(headline) == .orderedSame })
         else { return nil }
 
         let noSide = FoldSide(label: "", summary: "", sourceNames: [])

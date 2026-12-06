@@ -29,6 +29,8 @@ struct FoldedCard: View {
     var hasBothSides = false
     /// Shows a small "Read" label once the person has read the story.
     var isRead = false
+    /// True for a folded story (its button says "Unfold"); false before it's folded.
+    private var isFolded = false
 
     /// A folded story. Works out the coverage from `Sources.json`.
     /// - Parameter imageURL: The photo from the article the Fold was made from.
@@ -47,6 +49,7 @@ struct FoldedCard: View {
         meta = "\(sources) · \(story.publishedAt.timeAgo)"
         self.coverage = coverage
         showsSides = story.hasBothSides
+        isFolded = true
     }
 
     /// A story that hasn't been folded yet.
@@ -161,7 +164,8 @@ struct FoldedCard: View {
 
                 Spacer(minLength: EvenfoldTheme.gapSmall)
 
-                Text("Unfold")
+                // Not folded yet: server Folds are made on the server, so there's nothing to unfold on the phone yet.
+                Text(!isFolded && ServerFolds.shared.isUsable ? "Folding soon" : "Unfold")
                     .font(EvenfoldTheme.Fonts.meta.weight(.semibold))
                     .foregroundStyle(EvenfoldTheme.buttonPrimaryText)
                     .padding(.horizontal, EvenfoldTheme.gapLarge - 4)

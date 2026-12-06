@@ -24,7 +24,8 @@ final class FoldCoordinator {
     /// The background job that pre-folds the top stories.
     private var prefoldJob: Task<Void, Never>?
 
-    init(service: FoldService = AppleIntelligenceFoldService()) {
+    /// Folds come from Evenfold's server, with the on-device Folds as a backup (see `ServerFoldService`).
+    init(service: FoldService = ServerFoldService()) {
         self.service = service
     }
 

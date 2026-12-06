@@ -187,7 +187,10 @@ struct ArticleDetailView: View {
                 }
                 return
             }
-            guard startsUnfolding, foldModel.state == .notFolded, foldModel.unavailableReason == nil else { return }
+            // With the server, looking up the Fold costs nothing, so it's always done straight away:
+            // the page shows the Fold, or "Folding soon" (never an Unfold button for a server story).
+            guard startsUnfolding || ServerFolds.shared.isUsable,
+                  foldModel.state == .notFolded, foldModel.unavailableReason == nil else { return }
             startUnfolding()
         }
         // Starts the plain-words summary as soon as the page opens, so "Explain Simply" is quick.

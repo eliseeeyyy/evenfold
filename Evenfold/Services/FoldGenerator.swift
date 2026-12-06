@@ -190,8 +190,7 @@ actor FoldGenerator {
     // MARK: - Checking the facts
 
     /// The facts that pass `FactChecker`, ready to show. Facts that fail are sent back to the model
-    /// once, with the reason. Returns an empty list if fewer than 2 good facts are left
-    /// (the Fold then shows only "In short").
+    /// once, with the reason. 1 good fact is shown on its own; with none, the Fold shows only "In short".
     func checkedFacts(_ facts: [String], articles: [Article]) async -> [String] {
         let sources = articles.flatMap { [$0.title, $0.summary ?? ""] }
         var good: [String] = []
@@ -228,8 +227,8 @@ actor FoldGenerator {
             }
         }
 
-        let shown = good.count >= 2 ? Array(good.prefix(4)) : []
-        factsLog(shown.isEmpty ? "Fewer than 2 good facts: the facts section is hidden" : "Showing \(shown.count) facts: \(shown)")
+        let shown = Array(good.prefix(4))
+        factsLog(shown.isEmpty ? "No good facts: the facts section is hidden" : "Showing \(shown.count) fact(s): \(shown)")
         return shown
     }
 
