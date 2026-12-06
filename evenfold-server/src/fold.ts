@@ -64,7 +64,7 @@ Rules:
 no predictions, and no claims made by only one side. Never copy an outlet's headline.
 - inShort: one neutral sentence under 25 words that sums up the story.
 - Use only the information in the articles provided. Never invent facts, names, quotes or numbers.
-- facts: 2 to 4 facts. Each fact is one complete, standalone sentence under 20 words, starting with a \
+- facts: 2 to 4 facts. Only 2 facts is fine if there aren't 3 strong ones. Each fact is one complete, standalone sentence under 20 words, starting with a \
 capital letter and ending with a full stop, in plain neutral words of your own. Never copy wording from \
 any outlet: never reuse 8 or more words in a row from an article.
 - Only include things that can be checked: who said or did what, and when. \
@@ -76,6 +76,9 @@ Prefer facts reported by at least 2 different outlets.
 Never write facts about the news coverage itself (for example "Both outlets reported…" or \
 "The remarks were reported by…"), and never write plain background facts (for example \
 "X is the head of MI6"). Put background like that into hardTerms instead.
+- Each fact must contain something specific: what was said, a number, a decision, a place or an action. \
+Never write that someone "commented", "made comments", "spoke about" or "responded to" something \
+without saying what they said or did.
 - sideA describes how the left-leaning outlets frame the story, and sideB how the right-leaning outlets \
 frame it, each with a short label and 2 or 3 sentences, fairly and in the same calm tone. \
 When you are told there are no outlets on both sides, set sideA and sideB to null.
@@ -91,7 +94,9 @@ the UK's foreign intelligence service), each with a one-sentence neutral explana
 - isSameEvent: true only if every article reports the same specific event: the same incident, \
 announcement, decision or speech. Related events on the same topic are different events. For example, \
 a record number of Channel crossings and a child's death during one crossing are two events, unless an \
-article reports both. If not every article reports the same event, set isSameEvent to false.
+article reports both. Incidents with different places, dates or people involved are different events, \
+even if they are the same type of event (for example, two road crashes, or two separate court cases). \
+If not every article reports the same event, set isSameEvent to false.
 - mainEvent: the one event most of the articles report. mainEventOutlets: the outlets whose articles \
 report that main event (an article that also mentions other events still counts), names copied exactly.
 - Always write in English.`;
@@ -127,13 +132,17 @@ function articlesFor(group: StoryGroup) {
 
 export type FoldResult =
   | { ok: true; fold: CheckedFold; outlets: string[]; inputTokens: number; outputTokens: number }
-  | { ok: false; reason: string; inputTokens: number; outputTokens: number };
+  | { ok: false; reason: string; inputTokens: number; outputTokens: number; mixed?: boolean };
 
 /**
  * The version of the instructions and checks. Folds made with an older version are remade once.
  * 1: first version. 2: effort "medium" for every Fold, and no facts about the coverage or plain background.
+ * 3: no vague facts ("made comments about…"), and the mixed-event check below.
  */
-export const promptVersion = 2;
+export const promptVersion = 3;
+
+/** Words in a headline or "In short" that show the Fold covers more than one event. */
+const mixedEventWords = /\b(separate|two incidents|different|unrelated|in other news)\b/i;
 
 /** The question for Claude: the articles, and which outlets are on each side. */
 function promptFor(country: string, articles: ReturnType<typeof articlesFor>) {
@@ -228,6 +237,16 @@ export async function makeFold(
       prompt = promptFor(country, articles);
       mainEventNote = `Write the briefing only about this event: ${answer.mainEvent}.`;
       continue;
+    }
+
+    // Claude said "same event", but its own headline says otherwise (e.g. "Two separate road crashes"):
+    // don't save it. The run splits the group instead (see make.ts).
+    const mixedWord = `${answer.neutralHeadline} ${answer.inShort}`.match(mixedEventWords)?.[0];
+    if (mixedWord) {
+      return {
+        ok: false, mixed: true, inputTokens, outputTokens,
+        reason: `mixed events: "${mixedWord}" in "${answer.neutralHeadline}" / "${answer.inShort}"`,
+      };
     }
 
     const fold = tidied(answer, articles, hasBothSides, leftOutlets, rightOutlets);

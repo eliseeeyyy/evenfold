@@ -26,10 +26,18 @@ export interface GroupStory {
   embedding: number[] | null;
 }
 
-/** Shared key words needed (as well as similar meaning) for "same event". */
-const minimumSharedWords = 2;
-/** Meaning similarity needed (as well as shared key words) for "same event". */
-const minimumSimilarity = 0.75;
+/** What "same event" needs: shared key words AND meaning similarity. */
+interface Rule {
+  minimumSharedWords: number;
+  minimumSimilarity: number;
+}
+/** The normal rule. */
+const normalRule: Rule = { minimumSharedWords: 2, minimumSimilarity: 0.75 };
+/**
+ * The stricter rule for splitting a group that turned out to mix events (see `splitGroup`):
+ * only headlines that are very close in meaning stay together.
+ */
+const splitRule: Rule = { minimumSharedWords: 3, minimumSimilarity: 0.85 };
 
 /** Stories about the same event. The first story is the one the others were matched against. */
 export interface StoryGroup {
@@ -111,9 +119,16 @@ function sharedWords(first: Set<string>, second: Set<string>): number {
 }
 
 /** Same event: at least 2 shared key words AND similar meaning, or the key-word-only rule without embeddings. */
-function isSameEvent(first: { words: Set<string>; embedding: number[] | null }, second: { words: Set<string>; embedding: number[] | null }): boolean {
+function isSameEvent(
+  first: { words: Set<string>; embedding: number[] | null },
+  second: { words: Set<string>; embedding: number[] | null },
+  rule: Rule,
+): boolean {
   if (!first.embedding || !second.embedding) return isSameStory(first.words, second.words);
-  return sharedWords(first.words, second.words) >= minimumSharedWords && similarity(first.embedding, second.embedding) >= minimumSimilarity;
+  return (
+    sharedWords(first.words, second.words) >= rule.minimumSharedWords &&
+    similarity(first.embedding, second.embedding) >= rule.minimumSimilarity
+  );
 }
 
 /**
@@ -132,12 +147,12 @@ export function isSameStory(first: Set<string>, second: Set<string>): boolean {
  * group's first), not with every member, so a group can't drift from one event to another.
  * Stories are taken newest first, so each group starts from its newest headline.
  */
-export function groupStories(stories: GroupStory[]): StoryGroup[] {
+export function groupStories(stories: GroupStory[], rule: Rule = normalRule): StoryGroup[] {
   const sorted = [...stories].sort((a, b) => b.publishedAt - a.publishedAt);
   const groups: Array<{ seed: { words: Set<string>; embedding: number[] | null }; stories: GroupStory[] }> = [];
   for (const story of sorted) {
     const candidate = { words: keywords(story), embedding: story.embedding };
-    const group = groups.find((existing) => isSameEvent(existing.seed, candidate));
+    const group = groups.find((existing) => isSameEvent(existing.seed, candidate, rule));
     if (group) {
       group.stories.push(story);
     } else {
@@ -162,4 +177,14 @@ export function topGroups(groups: StoryGroup[], limit: number): StoryGroup[] {
     .filter((group) => group.outlets.length >= 2 && group.stories.some((story) => story.kind !== "searchOnly"))
     .sort((a, b) => b.outlets.length - a.outlets.length || b.latestAt - a.latestAt)
     .slice(0, limit);
+}
+
+/**
+ * Splits a group that turned out to mix events (e.g. two different road crashes) with the stricter
+ * rule. Returns the parts with at least 2 outlets, or an empty list if it doesn't split.
+ */
+export function splitGroup(group: StoryGroup): StoryGroup[] {
+  const parts = groupStories(group.stories, splitRule);
+  if (parts.length < 2) return [];
+  return parts.filter((part) => part.outlets.length >= 2);
 }

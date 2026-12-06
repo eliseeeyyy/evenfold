@@ -10,6 +10,8 @@
 //    - a group that failed gets one more try 2 hours later, even without new outlets
 //      (the story may be clearer by then), and
 //    - a Fold made with older instructions (`promptVersion`) is remade once.
+//    If a Fold turns out to mix events (e.g. "Two separate road crashes…"), it isn't saved: the group is
+//    remembered as mixed and split with a stricter rule, and each part with 2+ outlets is folded on its own.
 // 4. Fold the rest with Claude (at most 40 per run, a few at a time), and save them.
 // Folds not updated for 7 days are deleted.
 import Anthropic from "@anthropic-ai/sdk";
@@ -17,7 +19,7 @@ import { DailyCapReached, describe, makeClient, model } from "./claude";
 import { addEmbeddings } from "./embed";
 import { countryCodes } from "./feeds";
 import { makeFold, promptVersion } from "./fold";
-import { groupStories, topGroups, type GroupStory, type StoryGroup } from "./group";
+import { groupStories, splitGroup, topGroups, type GroupStory, type StoryGroup } from "./group";
 import { ukDate, ukHour } from "./time";
 
 const hour = 60 * 60 * 1000;
@@ -56,6 +58,8 @@ export interface FoldReport {
   failed: Array<{ country: string; headline: string; reason: string }>;
   /** The extra tries 2 hours after failing, and how they went. */
   retries: Array<{ country: string; headline: string; result: string }>;
+  /** Groups that turned out to mix events, and how many parts they were split into. */
+  mixed: Array<{ country: string; headline: string; parts: number }>;
   capReached: boolean;
   deleted: number;
 }
@@ -87,6 +91,25 @@ interface Job {
   rank: number;
   /** Why it's being folded, for the logs. */
   why: "new" | "new outlets" | "retry after 2 hours" | "new instructions";
+  /** The country's saved Folds, to recognise the parts if this group has to be split. */
+  savedInCountry: SavedGroup[];
+  /** False for a part of a split group, so it's never split again. */
+  canSplit: boolean;
+}
+
+/**
+ * Whether a group needs (re)folding, and why. `null` if it's already folded (or already failed
+ * and retried) and unchanged.
+ */
+function jobFor(country: string, group: StoryGroup, rank: number, saved: SavedGroup[], now: number, canSplit = true): Job | null {
+  const match = savedMatch(group, saved);
+  const job = (why: Job["why"]): Job => ({ country, group, saved: match, rank, why, savedInCountry: saved, canSplit });
+  if (!match) return job("new");
+  if (!group.outlets.every((outlet) => match.outlets.includes(outlet))) return job("new outlets");
+  // Failed, no new outlets, but it's been 2 hours: one more try.
+  if (match.failedAt !== null && !match.retried && now - match.failedAt >= retryAfter) return job("retry after 2 hours");
+  if (match.status === "ok" && match.promptVersion < promptVersion) return job("new instructions");
+  return null;
 }
 
 /** The saved Fold that shares the most stories with this group, or `null`. */
@@ -157,21 +180,7 @@ async function jobsFor(env: FoldEnv, country: string, now: number): Promise<{ jo
     promptVersion: row.prompt_version,
   }));
 
-  const jobs: Job[] = [];
-  groups.forEach((group, rank) => {
-    const match = savedMatch(group, saved);
-    if (!match) {
-      jobs.push({ country, group, saved: null, rank, why: "new" });
-    } else if (!group.outlets.every((outlet) => match.outlets.includes(outlet))) {
-      jobs.push({ country, group, saved: match, rank, why: "new outlets" });
-    } else if (match.failedAt !== null && !match.retried && now - match.failedAt >= retryAfter) {
-      // Failed, no new outlets, but it's been 2 hours: one more try.
-      jobs.push({ country, group, saved: match, rank, why: "retry after 2 hours" });
-    } else if (match.status === "ok" && match.promptVersion < promptVersion) {
-      jobs.push({ country, group, saved: match, rank, why: "new instructions" });
-    }
-    // Otherwise it's already folded (or already failed and retried) and unchanged: nothing to do.
-  });
+  const jobs = groups.flatMap((group, rank) => jobFor(country, group, rank, saved, now) ?? []);
   return { jobs, checked: groups.length };
 }
 
@@ -183,8 +192,11 @@ async function countFold(db: D1Database, column: "folds_made" | "folds_failed"):
     .run();
 }
 
-/** Folds one group and saves the result (a new Fold, a remade Fold, or a failure to remember). */
-async function runJob(env: FoldEnv & { ANTHROPIC_API_KEY: string }, client: ReturnType<typeof makeClient>, job: Job, report: FoldReport) {
+/**
+ * Folds one group and saves the result (a new Fold, a remade Fold, or a failure to remember).
+ * Returns the parts to fold next if the group turned out to mix events.
+ */
+async function runJob(env: FoldEnv & { ANTHROPIC_API_KEY: string }, client: ReturnType<typeof makeClient>, job: Job, report: FoldReport): Promise<Job[]> {
   const { country, group, saved } = job;
   const result = await makeFold(client, env.DB, country, group);
   const isRetry = job.why === "retry after 2 hours";
@@ -222,7 +234,7 @@ async function runJob(env: FoldEnv & { ANTHROPIC_API_KEY: string }, client: Retu
       report.retries.push({ country, headline, result: "made" });
       console.log(`[Folds] retry after 2 hours worked: ${country} "${headline}"`);
     }
-    return;
+    return [];
   }
 
   // Failed twice. Remember the group (with its outlets) and when it failed: it gets one more try
@@ -230,18 +242,23 @@ async function runJob(env: FoldEnv & { ANTHROPIC_API_KEY: string }, client: Retu
   report.failed.push({ country, headline, reason: result.reason });
   await countFold(env.DB, "folds_failed");
   console.warn(`[Folds] skipped ${country} "${headline}" (${job.why}): ${result.reason}`);
+  // A mixed group is remembered as tried and retried: it's never folded whole again (unless outlets join).
+  const noMoreTries = isRetry || result.mixed === true;
   if (isRetry) {
     report.retries.push({ country, headline, result: `failed again: ${result.reason}` });
     console.warn(`[Folds] retry after 2 hours failed again, giving up until new outlets join: ${country} "${headline}"`);
   }
   if (saved) {
     // `prompt_version` is updated too, so a failed remake with new instructions isn't tried every run.
+    // A shown Fold that turns out to mix events is hidden (status "failed"); otherwise a shown Fold stays.
+    const hide = result.mixed === true;
     await env.DB
       .prepare(
         `UPDATE folds SET story_ids = ?, outlets = ?, updated_at = ?, failed_at = ?, retried = ?, prompt_version = ?,
-           fail_reason = CASE WHEN status = 'failed' THEN ? ELSE fail_reason END WHERE id = ?`,
+           status = CASE WHEN ? THEN 'failed' ELSE status END,
+           fail_reason = CASE WHEN status = 'failed' OR ? THEN ? ELSE fail_reason END WHERE id = ?`,
       )
-      .bind(storyIDs, outlets, now, now, isRetry ? 1 : 0, promptVersion, result.reason, saved.id)
+      .bind(storyIDs, outlets, now, now, noMoreTries ? 1 : 0, promptVersion, hide ? 1 : 0, hide ? 1 : 0, result.reason, saved.id)
       .run();
   } else {
     await env.DB
@@ -249,14 +266,23 @@ async function runJob(env: FoldEnv & { ANTHROPIC_API_KEY: string }, client: Retu
         `INSERT INTO folds (id, country, status, fail_reason, fold_json, story_ids, outlets, sources, outlet_count,
                             latest_story_at, model, input_tokens, output_tokens, created_at, updated_at,
                             failed_at, retried, prompt_version)
-         VALUES (?, ?, 'failed', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+         VALUES (?, ?, 'failed', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         crypto.randomUUID(), country, result.reason, storyIDs, outlets, sources, group.outlets.length, group.latestAt,
-        model, result.inputTokens, result.outputTokens, now, now, now, promptVersion,
+        model, result.inputTokens, result.outputTokens, now, now, now, noMoreTries ? 1 : 0, promptVersion,
       )
       .run();
   }
+
+  // Mixed events: split the group with the stricter rule and fold each part (with 2+ outlets) on its own.
+  // Each part is matched against the country's other saved Folds, so parts already folded aren't redone.
+  if (!result.mixed || !job.canSplit) return [];
+  const parts = splitGroup(group);
+  report.mixed.push({ country, headline, parts: parts.length });
+  console.warn(`[Folds] mixed group ${country} "${headline}": split into ${parts.length} part(s) with 2+ outlets`);
+  const others = job.savedInCountry.filter((candidate) => candidate.id !== saved?.id);
+  return parts.flatMap((part) => jobFor(country, part, job.rank, others, now, false) ?? []);
 }
 
 /** Makes the Folds that are new or changed since the last run. */
@@ -265,7 +291,7 @@ export async function makeFolds(env: FoldEnv): Promise<FoldReport> {
   const countries = foldCountries(env);
   const report: FoldReport = {
     countries: countries.length, groupsChecked: 0, unchanged: 0, waiting: 0, made: 0, remade: 0,
-    failed: [], retries: [], capReached: false, deleted: 0,
+    failed: [], retries: [], mixed: [], capReached: false, deleted: 0,
   };
 
   // Folds not updated for 7 days are deleted (and Daily Fold picks older than 7 days).
@@ -298,7 +324,8 @@ export async function makeFolds(env: FoldEnv): Promise<FoldReport> {
   async function worker() {
     for (let job = queue.shift(); job && !report.capReached; job = queue.shift()) {
       try {
-        await runJob(withKey, client, job, report);
+        // The parts of a mixed group join the queue.
+        queue.push(...(await runJob(withKey, client, job, report)));
       } catch (error) {
         if (error instanceof DailyCapReached) {
           if (!report.capReached) console.warn(`[Folds] ${error.message}: no more Folds until midnight (UK time)`);
@@ -345,7 +372,14 @@ export async function pickDailyFolds(env: FoldEnv, now = new Date()): Promise<Re
   const today = ukDate(now);
   const picked: Record<string, string> = {};
   for (const country of foldCountries(env)) {
-    const already = await env.DB.prepare("SELECT 1 FROM daily_folds WHERE country = ? AND day = ?").bind(country, today).first();
+    // Already picked today, and that Fold is still shown? (If it was hidden, e.g. as mixed, pick again.)
+    const already = await env.DB
+      .prepare(
+        `SELECT 1 FROM daily_folds JOIN folds ON folds.id = daily_folds.fold_id
+         WHERE daily_folds.country = ? AND daily_folds.day = ? AND folds.status = 'ok'`,
+      )
+      .bind(country, today)
+      .first();
     if (already) continue;
     const { results } = await env.DB
       .prepare(
@@ -371,7 +405,7 @@ export async function pickDailyFolds(env: FoldEnv, now = new Date()): Promise<Re
         Number(b.isHome) - Number(a.isHome) || Number(b.coversAll) - Number(a.coversAll) || b.outlets - a.outlets || b.latest - a.latest,
     );
     await env.DB
-      .prepare("INSERT OR IGNORE INTO daily_folds (country, day, fold_id, picked_at) VALUES (?, ?, ?, ?)")
+      .prepare("INSERT OR REPLACE INTO daily_folds (country, day, fold_id, picked_at) VALUES (?, ?, ?, ?)")
       .bind(country, today, scored[0].id, now.getTime())
       .run();
     picked[country] = scored[0].id;

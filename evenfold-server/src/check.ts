@@ -71,6 +71,19 @@ export function sentenceProblem(text: string, sources: string[]): string | null 
   return null;
 }
 
+/** Words that say someone talked, without saying what: "commented", "made comments", "spoke about"… */
+const vagueSpeech = /\b(commented|comments? (on|about)|made (a )?comments?|spoke (about|on)|talked about|responded to|reacted to|weighed in)\b/i;
+/** Signs a fact does say what: "said that…", "saying…", "by announcing…", a quote, a colon, or a number. */
+const specificSign = /\b(that|saying|said|says|called for|announced|announcing)\b|\bby \w+ing\b|[:"“”‘’]|\d/;
+
+/**
+ * True if the fact only says someone talked about something without saying what,
+ * e.g. "Reynolds made comments about warnings on AI." (but not "Reynolds said that…").
+ */
+export function isVague(fact: string): boolean {
+  return vagueSpeech.test(fact) && !specificSign.test(fact.replace(vagueSpeech, ""));
+}
+
 /** What's wrong with one fact, or `null` if it's fine. */
 export function factProblem(fact: string, sources: string[]): string | null {
   const trimmed = fact.trim();
@@ -84,6 +97,9 @@ export function factProblem(fact: string, sources: string[]): string | null {
   const lower = trimmed.toLowerCase();
   const phrase = bannedPhrases.find((banned) => new RegExp(`\\b${banned}\\b`).test(lower));
   if (phrase) return `it uses an opinion or loaded phrase ("${phrase}")`;
+  if (isVague(trimmed)) {
+    return "it only says someone commented or spoke about something without saying what they said or did";
+  }
   const copied = copiedRun(trimmed, sources);
   if (copied) return `it copies 8 or more words in a row from an article ("${copied}")`;
   return null;
