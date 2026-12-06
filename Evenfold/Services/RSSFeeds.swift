@@ -41,17 +41,25 @@ nonisolated struct RSSFeed: Sendable, Decodable {
     /// Other names the same outlet goes by, e.g. "Mail Online" for "Daily Mail".
     /// Older Folds (made from NewsData) use these names, so they still get the outlet's lean.
     let aliases: [String]
+    /// The language the feed is written in, as a two-letter code, e.g. "en", "de", "fr".
+    let language: String
+    /// `false` for feeds that are listed but not used yet (the native-language outlets, kept
+    /// ready for "How Europe sees it"). The app leaves them out when it reads the file.
+    let enabled: Bool
 
-    init(outlet: String, url: URL, kind: Kind, lean: Lean = .unknown, aliases: [String] = []) {
+    init(outlet: String, url: URL, kind: Kind, lean: Lean = .unknown, aliases: [String] = [],
+         language: String = "en", enabled: Bool = true) {
         self.outlet = outlet
         self.url = url
         self.kind = kind
         self.lean = lean
         self.aliases = aliases
+        self.language = language
+        self.enabled = enabled
     }
 
     private enum CodingKeys: String, CodingKey {
-        case outlet, url, kind, lean, aliases
+        case outlet, url, kind, lean, aliases, language, enabled
     }
 
     init(from decoder: Decoder) throws {
@@ -62,6 +70,9 @@ nonisolated struct RSSFeed: Sendable, Decodable {
         // A feed without a "lean" (or with a typo in it) counts as "unknown".
         lean = (try? container.decodeIfPresent(Lean.self, forKey: .lean)) ?? .unknown
         aliases = (try? container.decodeIfPresent([String].self, forKey: .aliases)) ?? []
+        // A feed without these counts as English and in use.
+        language = (try? container.decodeIfPresent(String.self, forKey: .language)) ?? "en"
+        enabled = (try? container.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
     }
 }
 
@@ -70,10 +81,12 @@ nonisolated struct RSSFeed: Sendable, Decodable {
 ///   (see `CombinedNewsService`).
 /// - The Europe-wide feeds (Euronews, Politico Europe…) are used to find other coverage of a story,
 ///   and their stories that mention a country (see `countryWords`) join that country's headlines.
-/// They need no API key and have no daily limit. All are English-language outlets based in
-/// the country. To add an outlet, add a line to `RSSFeeds.json`: its name, its feed address,
-/// its kind, its lean (left / centreLeft / centre / centreRight / right / unknown),
+/// They need no API key and have no daily limit. The ones in use are English-language outlets
+/// based in the country. To add an outlet, add a line to `RSSFeeds.json`: its name, its feed address,
+/// its language ("en", "de"…), whether it's in use ("enabled"), its kind,
+/// its lean (left / centreLeft / centre / centreRight / right / unknown),
 /// and any other names it goes by ("aliases").
+/// Feeds with `"enabled": false` are skipped entirely, as if they weren't in the file.
 nonisolated enum RSSFeeds {
 
     /// The shape of `RSSFeeds.json`.
@@ -90,7 +103,13 @@ nonisolated enum RSSFeeds {
             return File(countries: [:], europeWide: [], countryWords: nil)
         }
         do {
-            return try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
+            let file = try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
+            // Leave out the feeds that aren't in use yet (enabled = false).
+            return File(
+                countries: file.countries.mapValues { feeds in feeds.filter(\.enabled) },
+                europeWide: file.europeWide.filter(\.enabled),
+                countryWords: file.countryWords
+            )
         } catch {
             // A typo in the file (e.g. a missing comma) lands here. In debug builds, stop and say so.
             assertionFailure("RSSFeeds.json couldn't be read: \(error)")

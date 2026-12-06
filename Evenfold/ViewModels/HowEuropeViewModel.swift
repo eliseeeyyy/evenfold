@@ -63,7 +63,11 @@ final class HowEuropeViewModel {
     /// because no other country covered the story itself.
     private(set) var widerTopic: String?
 
+    /// Finds each country's articles.
     private let finder = EuropeCoverageFinder()
+    /// Writes the summary and the country cards from those articles: Apple Intelligence on the
+    /// iPhone today. Swap in another `EuropeAnalysisService` (e.g. the server) to change only this part.
+    private let analysis: any EuropeAnalysisService = OnDeviceEuropeAnalysis()
 
     /// Countries with coverage.
     var coveredCountryCodes: Set<String> {
@@ -107,7 +111,7 @@ final class HowEuropeViewModel {
             return
         }
 
-        isAnalysed = finder.isAvailable
+        isAnalysed = analysis.isAvailable
         phase = .searching
 
         let terms = await finder.searchTerms(for: story)
@@ -131,41 +135,22 @@ final class HowEuropeViewModel {
             widerTopic = topic.label
         }
         for group in groups {
-            articlesByCountry[group.code] = group.articles.map(Self.coverageArticle)
+            articlesByCountry[group.code] = group.articles.map(CoverageArticle.init(article:))
         }
         otherCountryCount = groups.filter { $0.code != story.country.code }.count
 
-        // 1. The summary at the top, streamed in as it's written.
-        if isAnalysed {
-            phase = .summarising
-            summary = await finder.summarise(groups, story: story, widerTopic: widerTopic) { partial in
-                summary = partial
-            }
+        // The summary first (streamed in), then each country's card as soon as it's written.
+        phase = isAnalysed ? .summarising : .analysing
+        let result = await analysis.analyse(groups, story: story, widerTopic: widerTopic) { soFar in
+            summary = soFar.summary
+            countries = soFar.countries
+            // Once the first card is in, the summary is finished.
+            if !soFar.countries.isEmpty { phase = .analysing }
         }
+        summary = result.summary
+        countries = result.countries
 
-        // 2. One country at a time: each card replaces its placeholder as soon as it's analysed.
-        phase = .analysing
-        for group in groups {
-            let countryName = Country.with(code: group.code).name
-            let analysis = await finder.analyse(countryName: countryName, story: story, articles: group.articles, widerTopic: widerTopic)
-            countries.append(CountryCoverage(
-                countryCode: group.code,
-                countryName: countryName,
-                angle: analysis?.angle,
-                framing: analysis?.framing,
-                // The outlets' own words, so the card says something even without an analysis.
-                excerpt: Self.excerpt(from: group.articles),
-                mainConcern: Self.nonEmpty(analysis?.mainConcern),
-                onlyHere: Self.nonEmpty(analysis?.onlyHere),
-                whyItMatters: Self.nonEmpty(analysis?.whyItMatters),
-                articles: group.articles.map(Self.coverageArticle)
-            ))
-        }
-
-        EuropeCoverageFinder.cache.save(
-            EuropeAnalysis(countries: countries, summary: summary, isAnalysed: isAnalysed, widerTopic: widerTopic),
-            for: story.id
-        )
+        EuropeCoverageFinder.cache.save(result, for: story.id)
         phase = .done
     }
 
@@ -178,31 +163,6 @@ final class HowEuropeViewModel {
         articlesByCountry = Dictionary(uniqueKeysWithValues: saved.countries.map { ($0.countryCode, $0.articles) })
         otherCountryCount = saved.countries.filter { $0.countryCode != storyCountry }.count
         phase = saved.countries.isEmpty ? .notEnoughCoverage : .done
-    }
-
-    /// The text, or `nil` if the model left it empty.
-    private static func nonEmpty(_ text: String?) -> String? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return text
-    }
-
-    /// An article as the card shows it: headline, outlet, link and date.
-    private static func coverageArticle(_ article: Article) -> CoverageArticle {
-        CoverageArticle(
-            title: article.title,
-            outlet: EuropeCoverageFinder.outletName(for: article),
-            url: article.articleURL,
-            publishedAt: article.publishedAt
-        )
-    }
-
-    /// The first article's description, cut to about two sentences. `nil` if there isn't one.
-    private static func excerpt(from articles: [Article]) -> String? {
-        guard let summary = articles.compactMap(\.summary).first(where: { !$0.isEmpty }) else { return nil }
-        guard summary.count > 220 else { return summary }
-        let cut = summary.prefix(220)
-        let lastSpace = cut.lastIndex(of: " ") ?? cut.endIndex
-        return String(cut[..<lastSpace]) + "…"
     }
 
     // MARK: - Previews
