@@ -32,6 +32,12 @@ nonisolated struct CountryCoverage: Codable, Hashable, Identifiable {
     var framing: String? = nil
     /// A short excerpt from the outlets' own description of the story (shown when there's no framing).
     var excerpt: String? = nil
+    /// What these outlets worry about most, in a few words, e.g. "party leadership" (Compare's table).
+    var mainConcern: String? = nil
+    /// One detail only these outlets mention (Swipe's cards).
+    var onlyHere: String? = nil
+    /// One sentence on why the story matters to people in this country (Swipe's cards).
+    var whyItMatters: String? = nil
     /// Up to 2 articles, shown in the card's Sources.
     let articles: [CoverageArticle]
 
@@ -106,7 +112,7 @@ struct EuropeCoverageFinder {
 
     /// Finished results, kept for 6 hours per story so the same work isn't repeated.
     /// (Only results with coverage are kept, so a story can still be found once other countries pick it up.)
-    static let cache = ResultCache<EuropeAnalysis>(name: "how-europe-sees-it-v4", maxAge: 6 * 60 * 60)
+    static let cache = ResultCache<EuropeAnalysis>(name: "how-europe-sees-it-v5", maxAge: 6 * 60 * 60)
     /// NewsData's results for each story, kept for 6 hours so its limited requests aren't spent twice.
     static let newsDataCache = ResultCache<[Article]>(name: "how-europe-newsdata", maxAge: 6 * 60 * 60)
 
@@ -502,7 +508,7 @@ struct EuropeCoverageFinder {
             CountryAnalysis.self,
             prompt: prompt,
             instructions: widerTopic == nil ? Self.analysisInstructions : Self.topicAnalysisInstructions,
-            jsonShape: #"{"angle": "Economy", "framing": "one sentence"}"#
+            jsonShape: #"{"angle": "Economy", "framing": "one sentence", "mainConcern": "2 to 5 words", "onlyHere": "one sentence", "whyItMatters": "one sentence"}"#
         )
         guard var analysis, !analysis.framing.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         // News mode answers in plain JSON, so make sure the angle is really one of the list.
@@ -695,6 +701,8 @@ struct EuropeCoverageFinder {
         Use only the headlines and descriptions from those outlets.
         Pick the one angle they mostly take, and write one sentence on what they emphasise
         compared with the plain facts of the story.
+        Then name their main concern in 2 to 5 words, write one sentence on a detail only these
+        outlets mention, and one sentence on why the story matters to people in their country.
         Be neutral and specific. Never add facts, names, numbers or opinions that are not in their text.
         Do not judge whether the outlets are right or wrong.
         """
@@ -711,6 +719,8 @@ struct EuropeCoverageFinder {
         You analyse how news outlets from one country are covering a wider topic.
         The articles are about the topic in general, not one particular story.
         Pick the one angle they mostly take, and write one sentence on which part of the topic they focus on.
+        Then name their main concern in 2 to 5 words, write one sentence on a detail only these
+        outlets mention, and one sentence on why the topic matters to people in their country.
         Use only the headlines and descriptions given.
         Be neutral and specific. Never add facts, names, numbers or opinions that are not in their text.
         """
@@ -743,6 +753,15 @@ nonisolated struct CountryAnalysis: Codable {
 
     @Guide(description: "One neutral sentence on how these outlets frame the story: what they emphasise, based only on their headlines and descriptions")
     var framing: String
+
+    @Guide(description: "2 to 5 words naming what these outlets are most concerned about, e.g. \"party leadership\"")
+    var mainConcern: String
+
+    @Guide(description: "One neutral sentence on a detail that only these outlets mention")
+    var onlyHere: String
+
+    @Guide(description: "One neutral sentence on why the story matters to people in this country, based only on the articles")
+    var whyItMatters: String
 }
 
 @Generable

@@ -4,7 +4,9 @@ import SwiftUI
 /// Top to bottom:
 /// 1. the summary: "What Europe agrees on" and "Where countries differ" (streamed in),
 /// 2. the overview strip of countries (tap a white one to jump to its card) and "First reported by…",
-/// 3. one card per country, grouped by region, filled in as soon as each one is ready.
+/// 3. the countries, shown one of three ways (picked under the summary, and remembered):
+///    Cards (one card per country, grouped by region, filled in as soon as each one is ready),
+///    Compare (a table, one row per country) or Swipe (full-width cards to swipe through).
 /// The toolbar's Share button makes an image of the result.
 struct HowEuropeSeesItView: View {
     let story: FoldStory
@@ -12,6 +14,12 @@ struct HowEuropeSeesItView: View {
 
     /// The picture for the Share button, made once everything is ready.
     @State private var shareImage: Image?
+    /// Cards, Compare or Swipe. Cards unless the person picked another one before.
+    @AppStorage(EuropeViewStyle.storageKey) private var style: EuropeViewStyle = .cards
+    /// The country whose full card is open in a sheet (from Compare or Swipe).
+    @State private var openCountry: CountryCoverage?
+    /// The card on screen in Swipe.
+    @State private var swipeCountry: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -26,9 +34,10 @@ struct HowEuropeSeesItView: View {
 
                         widerTopicNote
                         summarySection
+                        stylePicker
                         overview(proxy: proxy)
                         unavailableNote
-                        countrySections
+                        countriesContent
 
                         Text("Summarised on-device · Based on English-language outlets in each country")
                             .font(EvenfoldTheme.Fonts.meta)
@@ -60,6 +69,22 @@ struct HowEuropeSeesItView: View {
             .animation(EvenfoldTheme.Motion.standard, value: model.summary)
             .task {
                 await model.load(for: story)
+            }
+            // A country's full card, opened from a Compare row or a Swipe card's "2 articles ›".
+            .sheet(item: $openCountry) { country in
+                NavigationStack {
+                    ScrollView {
+                        CountryCard(country: country)
+                            .padding(EvenfoldTheme.screenPadding)
+                    }
+                    .evenfoldScreen()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", systemImage: "checkmark") { openCountry = nil }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
             }
             // Once everything is ready, make the picture for Share.
             .task(id: model.phase) {
@@ -119,6 +144,76 @@ struct HowEuropeSeesItView: View {
         }
     }
 
+    // MARK: - Cards / Compare / Swipe
+
+    /// True once the covered countries are known, so there's something to show them in.
+    private var hasCountries: Bool {
+        switch model.phase {
+        case .summarising, .analysing, .done: !model.coveredCountryCodes.isEmpty
+        default: false
+        }
+    }
+
+    /// "Cards / Compare / Swipe", under the summary.
+    @ViewBuilder
+    private var stylePicker: some View {
+        if hasCountries {
+            Picker("View", selection: $style) {
+                ForEach(EuropeViewStyle.allCases, id: \.self) { style in
+                    Text(style.title)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    /// The finished countries, the story's home country first.
+    private var homeFirstCountries: [CountryCoverage] {
+        model.countries.homeFirst(story.country.code)
+    }
+
+    /// The countries in the picked style. Before they're known (or with no coverage),
+    /// the usual placeholders or message show whatever the style.
+    @ViewBuilder
+    private var countriesContent: some View {
+        if hasCountries && style != .cards {
+            if !homeFirstCountries.isEmpty {
+                if style == .compare {
+                    EuropeCompareTable(
+                        countries: homeFirstCountries,
+                        homeCode: story.country.code,
+                        biggestDifference: model.summary?.differences,
+                        onOpen: { openCountry = $0 }
+                    )
+                } else {
+                    EuropeSwipeCards(countries: homeFirstCountries, current: $swipeCountry, onOpen: { openCountry = $0 })
+                }
+            }
+            // Countries still being analysed.
+            if model.countries.count < model.coveredCountryCodes.count {
+                PlaceholderCard(lines: 2)
+            }
+        } else {
+            countrySections
+        }
+    }
+
+    /// A strip capsule was tapped: show that country in the current style.
+    private func show(_ code: String, proxy: ScrollViewProxy) {
+        switch style {
+        case .cards:
+            withAnimation(EvenfoldTheme.Motion.standard) {
+                proxy.scrollTo(code, anchor: .top)
+            }
+        case .compare:
+            openCountry = model.card(for: code)
+        case .swipe:
+            withAnimation(EvenfoldTheme.Motion.standard) {
+                swipeCountry = code
+            }
+        }
+    }
+
     // MARK: - 2. Overview strip and First reported
 
     @ViewBuilder
@@ -168,9 +263,7 @@ struct HowEuropeSeesItView: View {
             ForEach(EuropeSourceDirectory.countryCodes, id: \.self) { code in
                 if model.coveredCountryCodes.contains(code) {
                     Button {
-                        withAnimation(EvenfoldTheme.Motion.standard) {
-                            proxy.scrollTo(code, anchor: .top)
-                        }
+                        show(code, proxy: proxy)
                     } label: {
                         countryCapsule(code, isCovered: true)
                     }
@@ -326,7 +419,7 @@ private struct SummaryCard: View {
 
 /// One country: its name and number of articles, the angle its outlets take, how they frame
 /// the story, when it was first reported there, and its articles (in `SourcesSection`, closed).
-private struct CountryCard: View {
+struct CountryCard: View {
     let country: CountryCoverage
 
     var body: some View {
@@ -379,7 +472,7 @@ private struct CountryCard: View {
 }
 
 /// The small capsule with a country's angle, e.g. "Economy".
-private struct AngleTag: View {
+struct AngleTag: View {
     let angle: String
 
     var body: some View {
@@ -397,7 +490,7 @@ private struct AngleTag: View {
 
 /// A card of grey shimmering lines, standing in for the summary or a country while they're written.
 /// `title` shows the country's name above the lines when it's already known.
-private struct PlaceholderCard: View {
+struct PlaceholderCard: View {
     var title: String?
     var lines: Int
 
@@ -479,7 +572,7 @@ private struct EuropeShareCard: View {
 // MARK: - Previews
 
 /// A finished result with 5 countries, for previews.
-private let fiveCountrySample: EuropeAnalysis = {
+let fiveCountrySample: EuropeAnalysis = {
     func article(_ title: String, _ outlet: String, _ link: String, hoursAgo: Double) -> CoverageArticle {
         CoverageArticle(title: title, outlet: outlet, url: URL(string: link)!, publishedAt: .now.addingTimeInterval(-hoursAgo * 3_600))
     }
@@ -488,6 +581,7 @@ private let fiveCountrySample: EuropeAnalysis = {
             CountryCoverage(
                 countryCode: "de", countryName: "Germany", angle: "Politics",
                 framing: "German outlets focus on the right-wing bloc's chances and what a change of government could mean for Europe.",
+                mainConcern: "Change of government", onlyHere: "German outlets ask how a new Spanish government would vote in Brussels.", whyItMatters: "Spain is one of Germany's closest partners on EU budget talks.",
                 articles: [
                     article("Spain goes to the polls as right-wing bloc eyes victory", "DW", "https://www.dw.com/en/a", hoursAgo: 6),
                     article("What Spain's vote means for Berlin", "The Local Germany", "https://www.thelocal.de/b", hoursAgo: 3),
@@ -496,11 +590,13 @@ private let fiveCountrySample: EuropeAnalysis = {
             CountryCoverage(
                 countryCode: "ie", countryName: "Ireland", angle: "Human impact",
                 framing: "Irish coverage puts housing at the centre, describing it as the issue that dominated the campaign.",
+                mainConcern: "Housing costs", onlyHere: "Irish coverage compares Spain's rents with Dublin's.", whyItMatters: "Ireland is facing a similar housing shortage.",
                 articles: [article("Spaniards vote in national election dominated by housing", "RTÉ", "https://www.rte.ie/news/c", hoursAgo: 4)]
             ),
             CountryCoverage(
                 countryCode: "gb", countryName: "United Kingdom", angle: "Politics",
                 framing: "British outlets frame the vote as a close contest for the prime minister.",
+                mainConcern: "Party leadership", onlyHere: "British outlets mention the many UK citizens living in Spain.", whyItMatters: "Spain is a top destination for British holidaymakers and retirees.",
                 articles: [
                     article("Spaniards vote in general election with PM in tight race", "BBC News", "https://www.bbc.co.uk/news/d", hoursAgo: 5),
                     article("Spain election: what you need to know", "The Guardian", "https://www.theguardian.com/e", hoursAgo: 2),
@@ -509,11 +605,13 @@ private let fiveCountrySample: EuropeAnalysis = {
             CountryCoverage(
                 countryCode: "se", countryName: "Sweden", angle: "Diplomacy",
                 framing: "Swedish outlets look at what the result could mean for EU cooperation.",
+                mainConcern: "EU cooperation", onlyHere: "Swedish coverage looks at the far right's share of the vote.", whyItMatters: "Sweden's own government relies on a right-wing party's support.",
                 articles: [article("Spain's election and the EU", "Radio Sweden", "https://www.sverigesradio.se/f", hoursAgo: 1)]
             ),
             CountryCoverage(
                 countryCode: "it", countryName: "Italy", angle: "Economy",
                 framing: "Italian coverage centres on markets and what the vote means for Spain's budget plans.",
+                mainConcern: "Markets and debt", onlyHere: "Italian outlets track Spanish bond prices during the count.", whyItMatters: "Italy and Spain often face the same EU debt rules.",
                 articles: [article("Markets watch Spain's vote", "ANSA English", "https://www.ansa.it/g", hoursAgo: 2)]
             ),
         ],

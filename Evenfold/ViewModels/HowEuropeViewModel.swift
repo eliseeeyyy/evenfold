@@ -155,6 +155,9 @@ final class HowEuropeViewModel {
                 framing: analysis?.framing,
                 // The outlets' own words, so the card says something even without an analysis.
                 excerpt: Self.excerpt(from: group.articles),
+                mainConcern: Self.nonEmpty(analysis?.mainConcern),
+                onlyHere: Self.nonEmpty(analysis?.onlyHere),
+                whyItMatters: Self.nonEmpty(analysis?.whyItMatters),
                 articles: group.articles.map(Self.coverageArticle)
             ))
         }
@@ -175,6 +178,12 @@ final class HowEuropeViewModel {
         articlesByCountry = Dictionary(uniqueKeysWithValues: saved.countries.map { ($0.countryCode, $0.articles) })
         otherCountryCount = saved.countries.filter { $0.countryCode != storyCountry }.count
         phase = saved.countries.isEmpty ? .notEnoughCoverage : .done
+    }
+
+    /// The text, or `nil` if the model left it empty.
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
     }
 
     /// An article as the card shows it: headline, outlet, link and date.
