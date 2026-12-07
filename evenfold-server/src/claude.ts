@@ -50,12 +50,23 @@ async function refundRequest(db: D1Database): Promise<void> {
   await db.prepare("UPDATE claude_usage SET requests = MAX(requests - 1, 0) WHERE day = ?").bind(ukDate()).run();
 }
 
-/** Adds a request's tokens to today's total. */
-async function recordTokens(db: D1Database, inputTokens: number, outputTokens: number): Promise<void> {
-  await db
-    .prepare("UPDATE claude_usage SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ? WHERE day = ?")
-    .bind(inputTokens, outputTokens, ukDate())
-    .run();
+/** What a Claude request was for, so /v1/health can show each one's cost. */
+export type UsageKind = "fold" | "simple" | "europe" | "clues";
+
+/** Adds a request's tokens to today's total, and to the total for its kind of work. */
+async function recordTokens(db: D1Database, kind: UsageKind, inputTokens: number, outputTokens: number): Promise<void> {
+  await db.batch([
+    db
+      .prepare("UPDATE claude_usage SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ? WHERE day = ?")
+      .bind(inputTokens, outputTokens, ukDate()),
+    db
+      .prepare(
+        `INSERT INTO claude_usage_by_kind (day, kind, requests, input_tokens, output_tokens) VALUES (?, ?, 1, ?, ?)
+         ON CONFLICT (day, kind) DO UPDATE SET requests = requests + 1,
+           input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens`,
+      )
+      .bind(ukDate(), kind, inputTokens, outputTokens),
+  ]);
 }
 
 /** True for errors worth one more try: too busy (429), a problem on Anthropic's side (5xx), or no connection. */
@@ -79,19 +90,21 @@ function waitBeforeRetry(error: unknown): number {
  * Sends one request (`client.messages.parse`, which also reads the JSON answer), with at most
  * one retry for temporary errors. Throws `DailyCapReached` when the day's cap is used up.
  * - Parameter label: what the request is for, e.g. `gb "Reform UK…"`, for the logs.
+ * - Parameter kind: which kind of work it's for (fold, simple, europe or clues), for /v1/health.
  */
 export async function ask<Params extends Parameters<Anthropic["messages"]["parse"]>[0]>(
   client: Anthropic,
   db: D1Database,
   params: Params,
   label: string,
+  kind: UsageKind = "fold",
 ) {
   for (let attempt = 1; ; attempt++) {
     if (!(await reserveRequest(db))) throw new DailyCapReached();
     try {
       const response = await client.messages.parse(params);
       const { input_tokens: inputTokens, output_tokens: outputTokens } = response.usage;
-      await recordTokens(db, inputTokens, outputTokens);
+      await recordTokens(db, kind, inputTokens, outputTokens);
       const cost = (inputTokens * pricePerMillion.input + outputTokens * pricePerMillion.output) / 1_000_000;
       console.log(
         `[Claude] ${label} · try ${attempt} · ${inputTokens} in + ${outputTokens} out tokens · ` +

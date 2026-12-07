@@ -16,6 +16,8 @@ export interface Feed {
   lean: Lean;
   /** Two-letter country code, or "europe" for Europe-wide outlets. */
   country: string;
+  /** The feed's language, e.g. "en" or "de". */
+  language: string;
 }
 
 /** One line of the file. `enabled: false` feeds are listed but not used yet (like in the app). */
@@ -49,12 +51,12 @@ export const feeds: Feed[] = (() => {
   for (const [country, countryFeeds] of Object.entries(file.countries)) {
     for (const feed of countryFeeds) {
       if (feed.enabled === false) continue;
-      list.push({ outlet: feed.outlet, url: feed.url, kind: feed.kind, lean: checkedLean(feed.lean), country });
+      list.push({ outlet: feed.outlet, url: feed.url, kind: feed.kind, lean: checkedLean(feed.lean), country, language: feed.language ?? "en" });
     }
   }
   for (const feed of file.europeWide) {
     if (feed.enabled === false) continue;
-    list.push({ outlet: feed.outlet, url: feed.url, kind: feed.kind, lean: checkedLean(feed.lean), country: "europe" });
+    list.push({ outlet: feed.outlet, url: feed.url, kind: feed.kind, lean: checkedLean(feed.lean), country: "europe", language: feed.language ?? "en" });
   }
   return list;
 })();

@@ -44,12 +44,12 @@
       {"outlet": "The Local Germany", "url": "https://feeds.thelocal.com/rss/de", "language": "en", "enabled": true, "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-germany-bias/"},
       {"outlet": "Berlin Spectator", "url": "https://berlinspectator.com/feed/", "language": "en", "enabled": true, "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
       {"outlet": "Spiegel International", "url": "https://www.spiegel.de/international/index.rss", "language": "en", "enabled": true, "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/spiegel-online/"},
-      {"outlet": "Tagesschau", "url": "https://www.tagesschau.de/index~rss2.xml", "language": "de", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Süddeutsche Zeitung", "url": "https://rss.sueddeutsche.de/rss/Topthemen", "language": "de", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "taz", "url": "https://taz.de/!p4608;rss/", "language": "de", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Frankfurter Allgemeine", "url": "https://www.faz.net/rss/aktuell/", "language": "de", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Die Welt", "url": "https://www.welt.de/feeds/latest.rss", "language": "de", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Der Spiegel", "url": "https://www.spiegel.de/schlagzeilen/index.rss", "language": "de", "enabled": false, "kind": "searchOnly", "lean": "unknown"}
+      {"outlet": "Tagesschau", "url": "https://www.tagesschau.de/index~rss2.xml", "language": "de", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Süddeutsche Zeitung", "url": "https://rss.sueddeutsche.de/rss/Topthemen", "language": "de", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "taz", "url": "https://taz.de/!p4608;rss/", "language": "de", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Frankfurter Allgemeine", "url": "https://www.faz.net/rss/aktuell/", "language": "de", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Die Welt", "url": "https://www.welt.de/feeds/latest.rss", "language": "de", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Der Spiegel", "url": "https://www.spiegel.de/schlagzeilen/index.rss", "language": "de", "enabled": true, "kind": "searchOnly", "lean": "unknown"}
     ],
     "fr": [
       {"outlet": "France 24", "url": "https://www.france24.com/en/rss", "language": "en", "enabled": true, "kind": "mixed", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/france24/"},
@@ -57,21 +57,21 @@
       {"outlet": "Le Monde in English", "url": "https://www.lemonde.fr/en/rss/une.xml", "language": "en", "enabled": true, "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/le-monde-bias/"},
       {"outlet": "RFI", "url": "https://www.rfi.fr/en/france/rss", "language": "en", "enabled": true, "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/rfi-radio-france-internationale/"},
       {"outlet": "The Local France", "url": "https://feeds.thelocal.com/rss/fr", "language": "en", "enabled": true, "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-france-bias/"},
-      {"outlet": "Le Monde", "url": "https://www.lemonde.fr/rss/une.xml", "language": "fr", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Libération", "url": "https://www.liberation.fr/arc/outboundfeeds/rss-all/?outputType=xml", "language": "fr", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Le Figaro", "url": "https://www.lefigaro.fr/rss/figaro_actualites.xml", "language": "fr", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "franceinfo", "url": "https://www.francetvinfo.fr/titres.rss", "language": "fr", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "L'Humanité", "url": "https://www.humanite.fr/feed", "language": "fr", "enabled": false, "kind": "searchOnly", "lean": "unknown"}
+      {"outlet": "Le Monde", "url": "https://www.lemonde.fr/rss/une.xml", "language": "fr", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Libération", "url": "https://www.liberation.fr/arc/outboundfeeds/rss-all/?outputType=xml", "language": "fr", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Le Figaro", "url": "https://www.lefigaro.fr/rss/figaro_actualites.xml", "language": "fr", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "franceinfo", "url": "https://www.francetvinfo.fr/titres.rss", "language": "fr", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "L'Humanité", "url": "https://www.humanite.fr/feed", "language": "fr", "enabled": true, "kind": "searchOnly", "lean": "unknown"}
     ],
     "it": [
       {"outlet": "ANSA English", "url": "https://www.ansa.it/english/news/english_nr_rss.xml", "language": "en", "enabled": true, "kind": "mixed", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/agenzia-nazionale-stampa-associata-ansa/"},
       {"outlet": "The Local Italy", "url": "https://feeds.thelocal.com/rss/it", "language": "en", "enabled": true, "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-local-italy-bias/"},
-      {"outlet": "Corriere della Sera", "url": "https://xml2.corriereobjects.it/rss/homepage.xml", "language": "it", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "la Repubblica", "url": "https://www.repubblica.it/rss/homepage/rss2.0.xml", "language": "it", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "ANSA", "url": "https://www.ansa.it/sito/ansait_rss.xml", "language": "it", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Il Fatto Quotidiano", "url": "https://www.ilfattoquotidiano.it/feed/", "language": "it", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Il Sole 24 Ore", "url": "https://www.ilsole24ore.com/rss/italia.xml", "language": "it", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "La Verità", "url": "https://www.laverita.info/feeds/feed.rss", "language": "it", "enabled": false, "kind": "searchOnly", "lean": "unknown"}
+      {"outlet": "Corriere della Sera", "url": "https://xml2.corriereobjects.it/rss/homepage.xml", "language": "it", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "la Repubblica", "url": "https://www.repubblica.it/rss/homepage/rss2.0.xml", "language": "it", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "ANSA", "url": "https://www.ansa.it/sito/ansait_rss.xml", "language": "it", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Il Fatto Quotidiano", "url": "https://www.ilfattoquotidiano.it/feed/", "language": "it", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Il Sole 24 Ore", "url": "https://www.ilsole24ore.com/rss/italia.xml", "language": "it", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "La Verità", "url": "https://www.laverita.info/feeds/feed.rss", "language": "it", "enabled": true, "kind": "searchOnly", "lean": "unknown"}
     ],
     "es": [
       {"outlet": "El País in English", "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/english.elpais.com/portada", "language": "en", "enabled": true, "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/el-pais/"},
@@ -79,23 +79,23 @@
       {"outlet": "Sur in English", "url": "https://www.surinenglish.com/rss/2.0/portada", "language": "en", "enabled": true, "kind": "home", "lean": "centreRight", "leanSource": "Media Bias/Fact Check (Right-Center)", "leanURL": "https://mediabiasfactcheck.com/sur-in-english-bias-and-credibility/"},
       {"outlet": "The Olive Press", "url": "https://www.theolivepress.es/feed/", "language": "en", "enabled": true, "kind": "home", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/the-olive-press-bias-and-credibility/"},
       {"outlet": "Euro Weekly News", "url": "https://euroweeklynews.com/feed/", "language": "en", "enabled": true, "kind": "mixed", "lean": "centreLeft", "leanSource": "Media Bias/Fact Check (Left-Center)", "leanURL": "https://mediabiasfactcheck.com/euro-weekly-news-bias/"},
-      {"outlet": "El País", "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada", "language": "es", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "El Mundo", "url": "https://e00-elmundo.uecdn.es/elmundo/rss/portada.xml", "language": "es", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "ABC", "url": "https://www.abc.es/rss/2.0/portada/", "language": "es", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "elDiario.es", "url": "https://www.eldiario.es/rss/", "language": "es", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "RTVE", "url": "https://api2.rtve.es/rss/temas_noticias.xml", "language": "es", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "La Vanguardia", "url": "https://www.lavanguardia.com/rss/home.xml", "language": "es", "enabled": false, "kind": "searchOnly", "lean": "unknown"}
+      {"outlet": "El País", "url": "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada", "language": "es", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "El Mundo", "url": "https://e00-elmundo.uecdn.es/elmundo/rss/portada.xml", "language": "es", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "ABC", "url": "https://www.abc.es/rss/2.0/portada/", "language": "es", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "elDiario.es", "url": "https://www.eldiario.es/rss/", "language": "es", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "RTVE", "url": "https://api2.rtve.es/rss/temas_noticias.xml", "language": "es", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "La Vanguardia", "url": "https://www.lavanguardia.com/rss/home.xml", "language": "es", "enabled": true, "kind": "searchOnly", "lean": "unknown"}
     ],
     "pl": [
       {"outlet": "Notes from Poland", "url": "https://notesfrompoland.com/feed/", "language": "en", "enabled": true, "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/notes-from-poland-bias-and-credibility/"},
       {"outlet": "Warsaw Business Journal", "url": "https://wbj.pl/feed.xml", "language": "en", "enabled": true, "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
       {"outlet": "Poland Insight", "url": "https://polandinsight.com/feed/", "language": "en", "enabled": true, "kind": "home", "lean": "unknown", "leanSource": "", "leanURL": null},
-      {"outlet": "TVN24", "url": "https://tvn24.pl/najnowsze.xml", "language": "pl", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Rzeczpospolita", "url": "https://www.rp.pl/rss_main", "language": "pl", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Polsat News", "url": "https://www.polsatnews.pl/rss/wszystkie.xml", "language": "pl", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "RMF24", "url": "https://www.rmf24.pl/feed", "language": "pl", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Gazeta.pl", "url": "https://rss.gazeta.pl/pub/rss/wiadomosci.xml", "language": "pl", "enabled": false, "kind": "searchOnly", "lean": "unknown"},
-      {"outlet": "Niezależna", "url": "https://niezalezna.pl/feed", "language": "pl", "enabled": false, "kind": "searchOnly", "lean": "unknown"}
+      {"outlet": "TVN24", "url": "https://tvn24.pl/najnowsze.xml", "language": "pl", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Rzeczpospolita", "url": "https://www.rp.pl/rss_main", "language": "pl", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Polsat News", "url": "https://www.polsatnews.pl/rss/wszystkie.xml", "language": "pl", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "RMF24", "url": "https://www.rmf24.pl/feed", "language": "pl", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Gazeta.pl", "url": "https://rss.gazeta.pl/pub/rss/wiadomosci.xml", "language": "pl", "enabled": true, "kind": "searchOnly", "lean": "unknown"},
+      {"outlet": "Niezależna", "url": "https://niezalezna.pl/feed", "language": "pl", "enabled": true, "kind": "searchOnly", "lean": "unknown"}
     ],
     "nl": [
       {"outlet": "DutchNews.nl", "url": "https://www.dutchnews.nl/feed/", "language": "en", "enabled": true, "kind": "home", "lean": "centre", "leanSource": "Media Bias/Fact Check (Least biased)", "leanURL": "https://mediabiasfactcheck.com/dutch-news-bias-and-credibility/"},

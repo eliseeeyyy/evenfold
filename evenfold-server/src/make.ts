@@ -140,7 +140,7 @@ async function jobsFor(env: FoldEnv, country: string, now: number): Promise<{ jo
   const { results: rows } = await db
     .prepare(
       `SELECT id, outlet, lean, kind, title, description, link, published_at, embedding
-       FROM stories WHERE country = ? AND is_world = 0 AND published_at >= ?`,
+       FROM stories WHERE country = ? AND is_world = 0 AND language = 'en' AND published_at >= ?`,
     )
     .bind(country, now - 24 * hour)
     .all<Record<string, string | number | null>>();
@@ -223,7 +223,7 @@ async function runJob(env: FoldEnv & { ANTHROPIC_API_KEY: string }, client: Retu
            outlet_count = excluded.outlet_count, latest_story_at = excluded.latest_story_at, model = excluded.model,
            input_tokens = folds.input_tokens + excluded.input_tokens, output_tokens = folds.output_tokens + excluded.output_tokens,
            updated_at = excluded.updated_at, failed_at = NULL, retried = 0, prompt_version = excluded.prompt_version,
-           embedding = excluded.embedding`,
+           embedding = excluded.embedding, simple_json = NULL`,
       )
       .bind(
         saved?.id ?? crypto.randomUUID(), country, JSON.stringify(result.fold), storyIDs, outlets, sources,

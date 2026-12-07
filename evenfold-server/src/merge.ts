@@ -150,7 +150,7 @@ async function mergeInto(
     .prepare(
       `UPDATE folds SET fold_json = ?, story_ids = ?, outlets = ?, sources = ?, outlet_count = ?, latest_story_at = ?,
          model = ?, embedding = ?, prompt_version = ?, input_tokens = input_tokens + ?, output_tokens = output_tokens + ?,
-         failed_at = NULL, retried = 0, updated_at = ? WHERE id = ?`,
+         failed_at = NULL, retried = 0, simple_json = NULL, updated_at = ? WHERE id = ?`,
     )
     .bind(
       JSON.stringify(result.fold), JSON.stringify(storyIDs), JSON.stringify(outlets), JSON.stringify(sourcesOf(group, result.outlets)),

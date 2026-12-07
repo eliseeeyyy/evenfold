@@ -8,6 +8,7 @@
 //     GET  /v1/today?country=gb   → everything Today shows, in one answer (see `today` below)
 //     GET  /v1/folds?country=gb   → that country's Folds from the last 24 hours, newest first
 //     GET  /v1/folds/{id}         → one Fold
+//     GET  /v1/folds/{id}/europe  → its "How Europe sees it" view (only fetched when someone opens it)
 //     GET  /v1/stories?country=gb → that country's stories, newest first (at most 100)
 //     GET  /v1/health             → the last collection, and today's Folds, Claude requests, tokens and cost
 //     POST /v1/admin/run          → runs the 15-minute job now (needs the admin key, for testing)
@@ -16,7 +17,10 @@
 // Every request needs the header "X-Evenfold-Key" (the APP_KEY secret), or it gets 401.
 // Each IP address can make at most 60 requests a minute, or it gets 429.
 // Answers are kept for 60 seconds, so many people opening the app at once don't each ask the database.
-import { pricePerMillion, dailyRequestCap } from "./claude";
+import { DailyCapReached, describe, pricePerMillion, dailyRequestCap } from "./claude";
+import { makeClues } from "./clues";
+import { makeEuropeViews } from "./europe";
+import { makeSimpleVersions } from "./simple";
 import { collect } from "./collect";
 import { countryCodes } from "./feeds";
 import { groupStories, type GroupStory } from "./group";
@@ -92,6 +96,7 @@ function hasKey(request: Request, header: string, secret: string | undefined): b
 
 interface FoldRow {
   id: string;
+  simple_json: string | null;
   country: string;
   fold_json: string;
   sources: string;
@@ -102,9 +107,41 @@ interface FoldRow {
   updated_at: number;
 }
 
-/** A Fold as the app gets it. `imageURL` is a photo from one of its articles, if there is one. */
-function foldJSON(row: FoldRow, dailyID: string | null, imageURL: string | null = null) {
+/** What's saved alongside the Folds: Guess the Side clues by article link, and Europe views by Fold ID. */
+interface Extras {
+  clues: Map<string, string>;
+  europe: Map<string, number>;
+}
+
+/** The clues and Europe views for a country's Folds (one query each). */
+async function extrasFor(db: D1Database, country: string): Promise<Extras> {
+  const { results: clues } = await db
+    .prepare("SELECT link, clue FROM clues WHERE country = ? AND clue != ''")
+    .bind(country)
+    .all<{ link: string; clue: string }>();
+  const { results: views } = await db
+    .prepare(
+      `SELECT fold_id, view_json FROM europe_views JOIN folds ON folds.id = europe_views.fold_id
+       WHERE folds.country = ? AND europe_views.view_json IS NOT NULL`,
+    )
+    .bind(country)
+    .all<{ fold_id: string; view_json: string }>();
+  return {
+    clues: new Map(clues.map((row) => [row.link, row.clue])),
+    europe: new Map(views.map((row) => [row.fold_id, (JSON.parse(row.view_json) as { countries: unknown[] }).countries.length])),
+  };
+}
+
+/**
+ * A Fold as the app gets it. `imageURL` is a photo from one of its articles, if there is one.
+ * - simple: the "Explain Simply" version (null until it's made, or if it couldn't be).
+ * - sources[].clue: the "Guess the Side" clue for left-side and right-side outlets' headlines.
+ * - europeCountries: how many countries its "How Europe sees it" view covers (0 = no view);
+ *   the view itself is at /v1/folds/{id}/europe.
+ */
+function foldJSON(row: FoldRow, dailyID: string | null, imageURL: string | null = null, extras?: Extras) {
   const fold = JSON.parse(row.fold_json);
+  const simple = row.simple_json ? JSON.parse(row.simple_json) : null;
   const side = (content: { label: string; summary: string } | null, outlets: string[]) =>
     content ? { label: content.label, summary: content.summary, outlets } : null;
   return {
@@ -121,7 +158,9 @@ function foldJSON(row: FoldRow, dailyID: string | null, imageURL: string | null 
     whyItMatters: fold.whyItMatters,
     hardTerms: fold.hardTerms,
     isInternational: fold.isInternational,
-    sources: JSON.parse(row.sources),
+    simple: simple && !simple.skipped ? simple : null,
+    sources: (JSON.parse(row.sources) as Array<{ link: string }>).map((source) => ({ ...source, clue: extras?.clues.get(source.link) ?? null })),
+    europeCountries: extras?.europe.get(row.id) ?? 0,
     outletCount: row.outlet_count,
     latestStoryAt: new Date(row.latest_story_at).toISOString(),
     imageURL,
@@ -150,14 +189,15 @@ async function folds(db: D1Database, country: string) {
     )
     .bind(country, Date.now() - 24 * hour, dailyID ?? "")
     .all<FoldRow>();
-  return { country, count: results.length, folds: results.map((row) => foldJSON(row, dailyID)) };
+  const extras = await extrasFor(db, country);
+  return { country, count: results.length, folds: results.map((row) => foldJSON(row, dailyID, null, extras)) };
 }
 
 /** GET /v1/folds/{id}, or `null` if there's no such Fold. */
 async function fold(db: D1Database, id: string) {
   const row = await db.prepare("SELECT * FROM folds WHERE id = ? AND status = 'ok'").bind(id).first<FoldRow>();
   if (!row) return null;
-  return foldJSON(row, await dailyFoldID(db, row.country));
+  return foldJSON(row, await dailyFoldID(db, row.country), null, await extrasFor(db, row.country));
 }
 
 // MARK: - Today
@@ -205,19 +245,20 @@ async function today(db: D1Database, country: string) {
   const { results: storyRows } = await db
     .prepare(
       `SELECT id, outlet, lean, kind, title, description, link, image_url, published_at, embedding
-       FROM stories WHERE country = ? AND is_world = 0 AND published_at >= ?`,
+       FROM stories WHERE country = ? AND is_world = 0 AND language = 'en' AND published_at >= ?`,
     )
     .bind(country, now - 24 * hour)
     .all<Record<string, string | number | null>>();
   const photos = new Map(storyRows.filter((row) => row.image_url).map((row) => [row.id as string, row.image_url as string]));
 
-  // Each Fold with a photo from one of its stories.
+  // Each Fold with a photo from one of its stories, its simple version, clues and Europe view count.
+  const extras = await extrasFor(db, country);
   const folded = new Set<string>();
   const folds = rows.map((row) => {
     const ids = JSON.parse(row.story_ids) as string[];
     ids.forEach((id) => folded.add(id));
     const photo = ids.map((id) => photos.get(id)).find(Boolean) ?? null;
-    return foldJSON(row, dailyID, photo);
+    return foldJSON(row, dailyID, photo, extras);
   });
 
   // Everything else: group the stories, and leave out groups that already have a Fold.
@@ -306,6 +347,10 @@ async function health(db: D1Database) {
     .first<{ requests: number; input_tokens: number; output_tokens: number; folds_made: number; folds_failed: number }>();
   const inputTokens = usage?.input_tokens ?? 0;
   const outputTokens = usage?.output_tokens ?? 0;
+  const { results: byKind } = await db
+    .prepare("SELECT kind, requests, input_tokens, output_tokens FROM claude_usage_by_kind WHERE day = ? ORDER BY kind")
+    .bind(today)
+    .all<{ kind: string; requests: number; input_tokens: number; output_tokens: number }>();
   const { results: foldsPerCountry } = await db
     .prepare("SELECT country, COUNT(*) AS folds FROM folds WHERE status = 'ok' GROUP BY country ORDER BY country")
     .all<{ country: string; folds: number }>();
@@ -340,6 +385,19 @@ async function health(db: D1Database) {
       estimatedCostUSD:
         Math.round(((inputTokens * pricePerMillion.input + outputTokens * pricePerMillion.output) / 1_000_000) * 10_000) / 10_000,
     },
+    // Today's Claude use per kind of work: fold, simple (Explain Simply), clues (Guess the Side), europe.
+    todayByKind: Object.fromEntries(
+      byKind.map((row) => [
+        row.kind,
+        {
+          requests: row.requests,
+          inputTokens: row.input_tokens,
+          outputTokens: row.output_tokens,
+          estimatedCostUSD:
+            Math.round(((row.input_tokens * pricePerMillion.input + row.output_tokens * pricePerMillion.output) / 1_000_000) * 10_000) / 10_000,
+        },
+      ]),
+    ),
     foldsPerCountry: Object.fromEntries(foldsPerCountry.map((row) => [row.country, row.folds])),
   };
 }
@@ -351,7 +409,37 @@ async function runJob(env: Env) {
   const collection = await collect(env.DB);
   const folds = await makeFolds(env);
   const daily = await pickDailyFolds(env);
-  return { collection, folds, daily };
+  const extras = await makeExtras(env);
+  return { collection, folds, daily, extras };
+}
+
+/**
+ * After the Folds: Explain Simply versions, then Guess the Side clues, then How Europe sees it.
+ * Folds come first, so when the day's Claude cap is reached, these are what waits until midnight.
+ */
+async function makeExtras(env: Env) {
+  const done: Record<string, unknown> = {};
+  if (!env.ANTHROPIC_API_KEY) return done;
+  const client = makeClient(env.ANTHROPIC_API_KEY);
+  const steps: Array<[string, () => Promise<unknown>]> = [
+    ["simple", () => makeSimpleVersions(client, env.DB)],
+    ["clues", () => makeClues(client, env.DB)],
+    ["europe", () => makeEuropeViews(client, env)],
+  ];
+  for (const [name, step] of steps) {
+    try {
+      done[name] = await step();
+    } catch (error) {
+      if (error instanceof DailyCapReached) {
+        console.warn(`[Extras] ${error.message}: ${name} and later steps wait until midnight (UK time)`);
+        done[name] = "daily cap reached";
+        break;
+      }
+      console.error(`[Extras] ${name} failed: ${describe(error)}`);
+      done[name] = `failed: ${describe(error)}`;
+    }
+  }
+  return done;
 }
 
 export default {
@@ -401,6 +489,16 @@ export default {
           return error("Unknown country. Use a two-letter code like ?country=gb.", 400);
         }
         return cached(`folds:${country}`, () => folds(env.DB, country));
+      }
+      const europeMatch = url.pathname.match(/^\/v1\/folds\/([\w-]+)\/europe$/);
+      if (europeMatch) {
+        return cached(`europe:${europeMatch[1]}`, async () => {
+          const row = await env.DB
+            .prepare("SELECT view_json, updated_at FROM europe_views WHERE fold_id = ? AND view_json IS NOT NULL")
+            .bind(europeMatch[1])
+            .first<{ view_json: string; updated_at: number }>();
+          return row ? { foldID: europeMatch[1], updatedAt: new Date(row.updated_at).toISOString(), ...JSON.parse(row.view_json) } : null;
+        });
       }
       const foldMatch = url.pathname.match(/^\/v1\/folds\/([\w-]+)$/);
       if (foldMatch) {

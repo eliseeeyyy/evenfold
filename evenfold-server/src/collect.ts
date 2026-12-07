@@ -16,6 +16,8 @@ export interface Story {
   outlet: string;
   lean: string;
   kind: string;
+  /** The feed's language, e.g. "en" or "de". */
+  language: string;
   title: string;
   description: string | null;
   link: string;
@@ -72,6 +74,7 @@ async function storiesFrom(feed: Feed, now: number): Promise<Story[]> {
       outlet: feed.outlet,
       lean: feed.lean,
       kind: feed.kind,
+      language: feed.language,
       title,
       // Skip descriptions that are empty or just repeat the headline.
       description: summary && summary !== title ? summary.slice(0, 600) : null,
@@ -134,14 +137,14 @@ export async function collect(db: D1Database): Promise<RunReport> {
   // so each story keeps the time it was first collected. Sent in groups to keep requests small.
   const insert = db.prepare(
     `INSERT OR IGNORE INTO stories
-       (id, country, outlet, lean, kind, title, description, link, image_url, category, is_world, title_key, published_at, collected_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, country, outlet, lean, kind, language, title, description, link, image_url, category, is_world, title_key, published_at, collected_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   let storiesNew = 0;
   for (let start = 0; start < unique.length; start += 100) {
     const group = unique.slice(start, start + 100).map((story) =>
       insert.bind(
-        story.id, story.country, story.outlet, story.lean, story.kind, story.title, story.description,
+        story.id, story.country, story.outlet, story.lean, story.kind, story.language, story.title, story.description,
         story.link, story.imageURL, story.category, story.isWorld ? 1 : 0, story.titleKey, story.publishedAt, startedAt,
       ),
     );

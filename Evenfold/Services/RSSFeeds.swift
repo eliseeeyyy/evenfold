@@ -104,10 +104,12 @@ nonisolated enum RSSFeeds {
         }
         do {
             let file = try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
-            // Leave out the feeds that aren't in use yet (enabled = false).
+            // Leave out the feeds that aren't in use (enabled = false), and the native-language ones:
+            // only the server reads those (for "How Europe sees it"); the app's own feeds stay English.
+            let inUse = { (feed: RSSFeed) in feed.enabled && feed.language == "en" }
             return File(
-                countries: file.countries.mapValues { feeds in feeds.filter(\.enabled) },
-                europeWide: file.europeWide.filter(\.enabled),
+                countries: file.countries.mapValues { feeds in feeds.filter(inUse) },
+                europeWide: file.europeWide.filter(inUse),
                 countryWords: file.countryWords
             )
         } catch {
