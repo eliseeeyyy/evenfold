@@ -22,7 +22,7 @@
 // Every request needs the header "X-Evenfold-Key" (the APP_KEY secret), or it gets 401.
 // Each IP address can make at most 60 requests a minute, or it gets 429.
 // Answers are kept for 60 seconds, so many people opening the app at once don't each ask the database.
-import { DailyCapReached, costOf, describe, dailyRequestCap, type Tokens } from "./claude";
+import { DailyCapReached, costOf, describe, todaysCap, type Tokens } from "./claude";
 import { makeClues } from "./clues";
 import { embedNewHeadlines, europeViewIsFresh, makeEuropeViews } from "./europe";
 import { makeSimpleVersions } from "./simple";
@@ -401,7 +401,8 @@ async function health(db: D1Database) {
       foldsMade: usage?.folds_made ?? 0,
       foldsSkipped: usage?.folds_failed ?? 0,
       claudeRequests: usage?.requests ?? 0,
-      claudeRequestCap: dailyRequestCap,
+      // Today's cap (300, unless today has a one-day override).
+      claudeRequestCap: await todaysCap(db),
       inputTokens: totals.input,
       outputTokens: totals.output,
       cachedTokensWritten: totals.cacheWrite,

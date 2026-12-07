@@ -2,7 +2,8 @@
 //
 // - The API key comes from the ANTHROPIC_API_KEY secret, never from the code.
 // - Every request counts towards a hard cap of 300 a day (UK days, see `ukDate`). When it's
-//   reached, no more requests are sent until midnight UK time.
+//   reached, no more requests are sent until midnight UK time. One day can have a different cap
+//   (a row in `daily_cap_overrides`, e.g. for testing); it goes back to 300 the next day by itself.
 // - A request that fails for a temporary reason (busy: 429, Anthropic's side: 5xx, or the
 //   connection dropped) is tried once more after a short wait. Never more than once.
 // - The long instructions at the start of each request are cached by Anthropic (prompt caching,
@@ -41,6 +42,12 @@ export function cachedSystem(text: string): Anthropic.TextBlockParam[] {
   return [{ type: "text", text, cache_control: { type: "ephemeral" } }];
 }
 
+/** Today's cap: a one-day override from `daily_cap_overrides` if there is one, otherwise `dailyRequestCap`. */
+export async function todaysCap(db: D1Database): Promise<number> {
+  const row = await db.prepare("SELECT cap FROM daily_cap_overrides WHERE day = ?").bind(ukDate()).first<{ cap: number }>();
+  return row?.cap ?? dailyRequestCap;
+}
+
 /**
  * Counts `count` requests for today, unless that would pass today's cap. Done in one database step,
  * so requests made at the same time can't squeeze past the cap. Returns false when the cap is reached.
@@ -49,7 +56,8 @@ export async function reserveRequests(db: D1Database, count = 1): Promise<boolea
   const row = await db
     .prepare(
       `INSERT INTO claude_usage (day, requests) VALUES (?, ?)
-       ON CONFLICT (day) DO UPDATE SET requests = requests + excluded.requests WHERE requests + excluded.requests <= ?
+       ON CONFLICT (day) DO UPDATE SET requests = requests + excluded.requests
+         WHERE requests + excluded.requests <= COALESCE((SELECT cap FROM daily_cap_overrides WHERE day = excluded.day), ?)
        RETURNING requests`,
     )
     .bind(ukDate(), count, dailyRequestCap)
