@@ -12,14 +12,16 @@
 //    - a Fold made with older instructions (`promptVersion`) is remade once.
 //    If a Fold turns out to mix events (e.g. "Two separate road crashes…"), it isn't saved: the group is
 //    remembered as mixed and split with a stricter rule, and each part with 2+ outlets is folded on its own.
-// 4. Fold the rest with Claude (at most 40 per run, a few at a time), and save them.
+// 4. Fold the rest with Claude (at most 80 per run, a few at a time), and save them. A new Fold that's
+//    the same story as a recent one (see merge.ts) isn't saved: its outlets join that Fold instead.
 // Folds not updated for 7 days are deleted.
 import Anthropic from "@anthropic-ai/sdk";
 import { DailyCapReached, describe, makeClient, model } from "./claude";
 import { addEmbeddings } from "./embed";
+import { mergeIfDuplicate, savedEmbedding } from "./merge";
 import { countryCodes } from "./feeds";
 import { makeFold, promptVersion } from "./fold";
-import { groupStories, splitGroup, topGroups, type GroupStory, type StoryGroup } from "./group";
+import { groupStories, sourcesOf, splitGroup, topGroups, type GroupStory, type StoryGroup } from "./group";
 import { ukDate, ukHour } from "./time";
 
 const hour = 60 * 60 * 1000;
@@ -63,6 +65,8 @@ export interface FoldReport {
   retries: Array<{ country: string; headline: string; result: string }>;
   /** Groups that turned out to mix events, and how many parts they were split into. */
   mixed: Array<{ country: string; headline: string; parts: number }>;
+  /** New Folds that were the same story as a recent Fold, so they were merged into it instead. */
+  merged: number;
   capReached: boolean;
   deleted: number;
 }
@@ -128,21 +132,6 @@ function savedMatch(group: StoryGroup, saved: SavedGroup[]): SavedGroup | null {
     }
   }
   return best;
-}
-
-/** One article per outlet (its newest), as saved with the Fold and shown in the app's Sources. Only `outlets`, if given. */
-function sourcesOf(group: StoryGroup, outlets?: string[]) {
-  const seen = new Set<string>();
-  return group.stories
-    .filter((story) => !outlets || outlets.includes(story.outlet))
-    .filter((story) => !seen.has(story.outlet) && seen.add(story.outlet))
-    .map((story) => ({
-      outlet: story.outlet,
-      lean: story.lean,
-      title: story.title,
-      link: story.link,
-      publishedAt: new Date(story.publishedAt).toISOString(),
-    }));
 }
 
 /** The groups in one country that need a (new) Fold. */
@@ -211,22 +200,35 @@ async function runJob(env: FoldEnv & { ANTHROPIC_API_KEY: string }, client: Retu
   const sources = JSON.stringify(sourcesOf(group, result.ok ? result.outlets : undefined));
 
   if (result.ok) {
+    // A new Fold that's the same story as a recent one: merged into that one, not saved on its own.
+    let embedding: number[] | null = null;
+    if (!saved) {
+      const check = await mergeIfDuplicate(client, env, country, result.fold, group);
+      if (check.merged) {
+        report.merged++;
+        return [];
+      }
+      embedding = check.embedding;
+    }
     // A new Fold, or the saved one remade with its new outlets (same ID, so links to it keep working).
+    // A remade Fold's embedding is cleared; it's worked out again the next time Folds are compared.
     await env.DB
       .prepare(
         `INSERT INTO folds (id, country, status, fail_reason, fold_json, story_ids, outlets, sources, outlet_count,
                             latest_story_at, model, input_tokens, output_tokens, created_at, updated_at,
-                            failed_at, retried, prompt_version)
-         VALUES (?, ?, 'ok', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)
+                            failed_at, retried, prompt_version, embedding)
+         VALUES (?, ?, 'ok', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)
          ON CONFLICT (id) DO UPDATE SET status = 'ok', fail_reason = NULL, fold_json = excluded.fold_json,
            story_ids = excluded.story_ids, outlets = excluded.outlets, sources = excluded.sources,
            outlet_count = excluded.outlet_count, latest_story_at = excluded.latest_story_at, model = excluded.model,
            input_tokens = folds.input_tokens + excluded.input_tokens, output_tokens = folds.output_tokens + excluded.output_tokens,
-           updated_at = excluded.updated_at, failed_at = NULL, retried = 0, prompt_version = excluded.prompt_version`,
+           updated_at = excluded.updated_at, failed_at = NULL, retried = 0, prompt_version = excluded.prompt_version,
+           embedding = excluded.embedding`,
       )
       .bind(
         saved?.id ?? crypto.randomUUID(), country, JSON.stringify(result.fold), storyIDs, outlets, sources,
         result.outlets.length, group.latestAt, model, result.inputTokens, result.outputTokens, now, now, promptVersion,
+        savedEmbedding(embedding),
       )
       .run();
     await countFold(env.DB, "folds_made");
@@ -294,7 +296,7 @@ export async function makeFolds(env: FoldEnv): Promise<FoldReport> {
   const countries = foldCountries(env);
   const report: FoldReport = {
     countries: countries.length, groupsChecked: 0, unchanged: 0, waiting: 0, made: 0, remade: 0,
-    failed: [], retries: [], mixed: [], capReached: false, deleted: 0,
+    failed: [], retries: [], mixed: [], merged: 0, capReached: false, deleted: 0,
   };
 
   // Folds not updated for 7 days are deleted (and Daily Fold picks older than 7 days).
@@ -349,7 +351,8 @@ export async function makeFolds(env: FoldEnv): Promise<FoldReport> {
 
   console.log(
     `[Folds] ${report.made} made, ${report.remade} remade, ${report.failed.length} skipped, ` +
-      `${report.unchanged} unchanged, ${report.retries.length} retried after 2 hours, ${report.waiting} waiting for the next run` +
+      `${report.unchanged} unchanged, ${report.merged} merged into existing Folds, ${report.retries.length} retried after 2 hours, ` +
+      `${report.waiting} waiting for the next run` +
       (report.capReached ? " (daily cap reached)" : ""),
   );
   return report;

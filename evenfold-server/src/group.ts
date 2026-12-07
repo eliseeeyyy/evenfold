@@ -188,3 +188,18 @@ export function splitGroup(group: StoryGroup): StoryGroup[] {
   if (parts.length < 2) return [];
   return parts.filter((part) => part.outlets.length >= 2);
 }
+
+/** One article per outlet (its newest), as saved with the Fold and shown in the app's Sources. Only `outlets`, if given. */
+export function sourcesOf(group: StoryGroup, outlets?: string[]) {
+  const seen = new Set<string>();
+  return group.stories
+    .filter((story) => !outlets || outlets.includes(story.outlet))
+    .filter((story) => !seen.has(story.outlet) && seen.add(story.outlet))
+    .map((story) => ({
+      outlet: story.outlet,
+      lean: story.lean,
+      title: story.title,
+      link: story.link,
+      publishedAt: new Date(story.publishedAt).toISOString(),
+    }));
+}

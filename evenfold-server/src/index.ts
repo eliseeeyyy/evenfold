@@ -11,6 +11,7 @@
 //     GET  /v1/stories?country=gb → that country's stories, newest first (at most 100)
 //     GET  /v1/health             → the last collection, and today's Folds, Claude requests, tokens and cost
 //     POST /v1/admin/run          → runs the 15-minute job now (needs the admin key, for testing)
+//     POST /v1/admin/merge-duplicates → merges Folds already saved twice for the same story (admin key)
 //
 // Every request needs the header "X-Evenfold-Key" (the APP_KEY secret), or it gets 401.
 // Each IP address can make at most 60 requests a minute, or it gets 429.
@@ -19,7 +20,9 @@ import { pricePerMillion, dailyRequestCap } from "./claude";
 import { collect } from "./collect";
 import { countryCodes } from "./feeds";
 import { groupStories, type GroupStory } from "./group";
-import { makeFolds, pickDailyFolds, type FoldEnv } from "./make";
+import { foldCountries, makeFolds, pickDailyFolds, type FoldEnv } from "./make";
+import { makeClient } from "./claude";
+import { mergeExistingDuplicates } from "./merge";
 import { ukDate } from "./time";
 
 export interface Env extends FoldEnv {
@@ -369,6 +372,16 @@ export default {
         if (request.method !== "POST") return error("Use POST.", 405);
         if (!hasKey(request, "X-Evenfold-Admin-Key", env.ADMIN_KEY)) return error("Missing or wrong admin key.", 401);
         return json(JSON.stringify(await runJob(env), null, 2));
+      }
+
+      // The one-time cleanup of duplicate Folds: only with the admin key.
+      if (url.pathname === "/v1/admin/merge-duplicates") {
+        if (request.method !== "POST") return error("Use POST.", 405);
+        if (!hasKey(request, "X-Evenfold-Admin-Key", env.ADMIN_KEY)) return error("Missing or wrong admin key.", 401);
+        if (!env.ANTHROPIC_API_KEY) return error("ANTHROPIC_API_KEY isn't set.", 500);
+        const merges = await mergeExistingDuplicates(makeClient(env.ANTHROPIC_API_KEY), env, foldCountries(env));
+        recentAnswers.clear();
+        return json(JSON.stringify({ merges }, null, 2));
       }
 
       if (request.method !== "GET") return error("Only GET requests are supported.", 405);
