@@ -35,8 +35,8 @@ struct HowEuropeSeesItView: View {
                         widerTopicNote
                         summarySection
                         stylePicker
-                        // Not shown when the server has no view (its message says why instead).
-                        if model.serverMessage == nil {
+                        // Not shown when the server has no view or couldn't be reached (a message says why instead).
+                        if model.serverMessage == nil && !model.loadFailed {
                             overview(proxy: proxy)
                         }
                         unavailableNote
@@ -74,6 +74,11 @@ struct HowEuropeSeesItView: View {
             .animation(EvenfoldTheme.Motion.standard, value: model.summary)
             .task {
                 await model.load(for: story)
+            }
+            // What the screen ends up showing, for the "[Europe]" log.
+            .onChange(of: model.phase) { _, phase in
+                europeLog("screen: phase \(phase) · \(model.countries.count) country cards · coverage line \"\(coverageLine)\"" +
+                          (model.serverMessage.map { " · message \"\($0)\"" } ?? ""))
             }
             // A country's full card, opened from a Compare row or a Swipe card's "2 articles ›".
             .sheet(item: $openCountry) { country in
@@ -333,8 +338,20 @@ struct HowEuropeSeesItView: View {
             PlaceholderCard(lines: 3)
 
         case .notEnoughCoverage:
+            // The request failed: offer another try (never "Mostly a … story" without a real answer).
+            if model.loadFailed {
+                Button {
+                    Task { await model.retry(for: story) }
+                } label: {
+                    Label("Couldn't load — tap to try again", systemImage: "arrow.clockwise")
+                        .font(EvenfoldTheme.Fonts.body)
+                        .foregroundStyle(EvenfoldTheme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .evenfoldCard()
+                }
+                .buttonStyle(.plain)
             // The server's message ("Not covered elsewhere yet…" or "Mostly a … story"), or the on-device one.
-            if let message = model.serverMessage {
+            } else if let message = model.serverMessage {
                 messageCard(message)
             } else {
                 messageCard(String(localized: "Not enough coverage across Europe yet. Check back later.\n\nNo English-language outlets outside \(story.country.name) have covered this story or its wider topic in the last few days."))

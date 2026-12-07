@@ -18,9 +18,12 @@ struct HowEuropeButton: View {
 
     var body: some View {
         Button {
+            europeLog("button tapped: \"\(story.headline)\" · server Fold: \(story.isFromServer) · server reachable: \(ServerFolds.shared.isUsable) · international: \(story.isInternational.map(String.init) ?? "unknown") · countries: \(story.europeCountries.map(String.init) ?? "-") · checked: \(story.europeChecked.map(String.init) ?? "-") · status shown: \"\(europeStatus)\"")
             if EntitlementManager.shared.isPlus {
+                europeLog("Evenfold+ is on: opening How Europe sees it")
                 showsEurope = true
             } else {
+                europeLog("Evenfold+ is off: showing the Evenfold+ sheet instead")
                 showsPlus = true
             }
         } label: {
@@ -71,13 +74,9 @@ struct HowEuropeButton: View {
             if count > 0 {
                 return String(AttributedString(localized: "Covered in ^[\(count) country](inflect: true)").characters)
             }
-            guard story.isInternational == true else {
-                return String(localized: "Mostly a \(story.country.name) story")
-            }
-            // Not looked for yet: it's made the first time someone opens it.
-            return story.europeChecked == true
-                ? String(localized: "Not covered elsewhere yet")
-                : String(localized: "See how other countries cover it")
+            // No view yet: the server searches outlets abroad when it's opened. (Never "Mostly a … story"
+            // here: only the server's search can say that.)
+            return String(localized: "See how other countries cover it")
         }
         guard let europeCheck else {
             return String(localized: "Checking European outlets…")

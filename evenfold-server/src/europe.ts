@@ -13,7 +13,8 @@
 // 4. Views are made on demand: the first time someone opens "How Europe sees it" on a Fold, the app
 //    asks the server (POST /v1/folds/{id}/europe), which makes it and saves it for everyone. Opened
 //    again more than 3 hours later, it's checked for new countries (and rewritten only if some joined).
-//    Folds about home news (not international) get no view, without asking Claude.
+//    Every Fold asked for is searched, home news too: a Zelensky visit to London or Channel crossings
+//    are UK events (isInternational = false), but outlets abroad cover them as well.
 // Step 1 runs every 15 minutes for every country, so coverage abroad is always ready to be found.
 import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
@@ -224,18 +225,6 @@ export async function makeEuropeViews(client: Anthropic, env: { DB: D1Database; 
         .all<{ id: string; country: string; fold_json: string; seen: string | null }>();
   if (folds.length === 0) return { written: 0, checked: 0 };
 
-  // Home news gets no view: noted as checked, without asking Claude.
-  const homeNews = folds.filter((row) => !(JSON.parse(row.fold_json) as CheckedFold).isInternational);
-  for (const row of homeNews) {
-    await env.DB
-      .prepare(
-        `INSERT INTO europe_views (fold_id, view_json, countries, checked_at, updated_at) VALUES (?, NULL, '[]', ?, ?)
-         ON CONFLICT (fold_id) DO UPDATE SET checked_at = excluded.checked_at`,
-      )
-      .bind(row.id, now, now)
-      .run();
-  }
-  if (homeNews.length === folds.length) return { written: 0, checked: folds.length };
 
   // Every headline from the last 72 hours, read once for all these Folds.
   const { results: rows } = await env.DB
@@ -250,14 +239,13 @@ export async function makeEuropeViews(client: Anthropic, env: { DB: D1Database; 
     description: row.description as string | null, link: row.link as string, publishedAt: row.published_at as number,
     vector: unpackVector(row.embedding_m3 as string),
   }));
-  const international = folds.filter((row) => !homeNews.includes(row));
-  const foldVectors = await embedMultilingual(env.AI, international.map((row) => {
+  const foldVectors = await embedMultilingual(env.AI, folds.map((row) => {
     const fold = JSON.parse(row.fold_json) as CheckedFold;
     return `${fold.neutralHeadline} ${fold.inShort}`;
   }));
 
   let written = 0;
-  for (const [index, row] of international.entries()) {
+  for (const [index, row] of folds.entries()) {
     const fold = JSON.parse(row.fold_json) as CheckedFold;
     const vector = foldVectors[index];
     if (!vector) continue;
@@ -278,8 +266,9 @@ export async function makeEuropeViews(client: Anthropic, env: { DB: D1Database; 
     const countries = [...byCountry.keys()].sort();
     const seen = new Set<string>(row.seen ? JSON.parse(row.seen) : []);
 
-    // Fewer than 2 countries, or no new country since the last view: just note the check.
-    if (countries.length < 2 || (row.seen !== null && countries.every((code) => seen.has(code)))) {
+    // No other country at all, or no new country since the last view: just note the check.
+    // (One other country is enough: e.g. French outlets covering Channel crossings is worth showing.)
+    if (countries.length < 1 || (row.seen !== null && countries.every((code) => seen.has(code)))) {
       await env.DB
         .prepare(
           `INSERT INTO europe_views (fold_id, view_json, countries, checked_at, updated_at) VALUES (?, NULL, ?, ?, ?)
