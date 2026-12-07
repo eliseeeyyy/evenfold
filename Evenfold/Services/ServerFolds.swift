@@ -82,13 +82,12 @@ final class ServerFolds {
 
     /// A Fold's "How Europe sees it" view, only when someone opens it. POST /v1/folds/{id}/europe
     /// returns the saved view at once, or (the first time) makes it, which can take about 30 seconds.
-    /// After 40 seconds without an answer it gives up (and the app makes the view on the iPhone).
     func europeView(foldID: String) async -> EuropeResult {
         europeLog("calling POST /v1/folds/\(foldID)/europe")
         let start = ContinuousClock.now
         defer { europeLog("…answered after \(start.duration(to: .now).formatted(.units(allowed: [.seconds, .milliseconds], width: .narrow)))") }
         do {
-            let view: ServerEuropeView = try await request("/v1/folds/\(foldID)/europe", method: "POST", timeout: 40)
+            let view: ServerEuropeView = try await request("/v1/folds/\(foldID)/europe", method: "POST", timeout: 60)
             serverLog("Europe view from the server: \(view.countries.count) countries")
             return .view(view)
         } catch let error as ServerError where error.status == 404 {
