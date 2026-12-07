@@ -1,7 +1,7 @@
 // Talking to Claude (Anthropic's Messages API) through Anthropic's official SDK.
 //
 // - The API key comes from the ANTHROPIC_API_KEY secret, never from the code.
-// - Every request counts towards a hard cap of 400 a day (UK days, see `ukDate`). When it's
+// - Every request counts towards a hard cap of 600 a day (UK days, see `ukDate`). When it's
 //   reached, no more requests are sent until midnight UK time.
 // - A request that fails for a temporary reason (busy: 429, Anthropic's side: 5xx, or the
 //   connection dropped) is tried once more after a short wait. Never more than once.
@@ -12,7 +12,7 @@ import { ukDate } from "./time";
 /** The model that writes the Folds. */
 export const model = "claude-haiku-5-5";
 /** The most Claude requests a day, across all countries (retries count too). */
-export const dailyRequestCap = 400;
+export const dailyRequestCap = 600;
 /** Claude Haiku 5.5's price in US dollars per million tokens (for prompts under 100K tokens). */
 export const pricePerMillion = { input: 0.1, output: 0.5 };
 
