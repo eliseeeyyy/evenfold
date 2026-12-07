@@ -94,6 +94,12 @@ nonisolated enum RSSFeeds {
         let countries: [String: [RSSFeed]]
         let europeWide: [RSSFeed]
         let countryWords: [String: [String]]?
+        /// The native-language feeds, which the app doesn't read: kept only for their outlets' leans.
+        var otherLanguages: [RSSFeed] = []
+
+        private enum CodingKeys: String, CodingKey {
+            case countries, europeWide, countryWords
+        }
     }
 
     /// The file, read once the first time it's needed.
@@ -110,7 +116,8 @@ nonisolated enum RSSFeeds {
             return File(
                 countries: file.countries.mapValues { feeds in feeds.filter(inUse) },
                 europeWide: file.europeWide.filter(inUse),
-                countryWords: file.countryWords
+                countryWords: file.countryWords,
+                otherLanguages: file.countries.values.flatMap { $0 }.filter { $0.enabled && $0.language != "en" }
             )
         } catch {
             // A typo in the file (e.g. a missing comma) lands here. In debug builds, stop and say so.
@@ -133,7 +140,7 @@ nonisolated enum RSSFeeds {
     /// All of an outlet's feeds should have the same lean; if they don't, the first one listed counts.
     private static let leanByOutlet: [String: RSSFeed.Lean] = {
         var leans: [String: RSSFeed.Lean] = [:]
-        for feed in file.countries.values.flatMap({ $0 }) + file.europeWide {
+        for feed in file.countries.values.flatMap({ $0 }) + file.europeWide + file.otherLanguages {
             for name in [feed.outlet] + feed.aliases where leans[name.lowercased()] == nil {
                 leans[name.lowercased()] = feed.lean
             }

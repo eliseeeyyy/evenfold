@@ -35,11 +35,16 @@ struct HowEuropeSeesItView: View {
                         widerTopicNote
                         summarySection
                         stylePicker
-                        overview(proxy: proxy)
+                        // Not shown when the server has no view (its message says why instead).
+                        if model.serverMessage == nil {
+                            overview(proxy: proxy)
+                        }
                         unavailableNote
                         countriesContent
 
-                        Text("Summarised on-device · Based on English-language outlets in each country")
+                        Text(model.isFromServer
+                             ? "Written by Evenfold's AI · From English and native-language outlets in each country"
+                             : "Summarised on-device · Based on English-language outlets in each country")
                             .font(EvenfoldTheme.Fonts.meta)
                             .foregroundStyle(EvenfoldTheme.textTertiary)
                             .frame(maxWidth: .infinity)
@@ -251,6 +256,10 @@ struct HowEuropeSeesItView: View {
         case .searchingTopic:
             return String(localized: "Not covered elsewhere yet. Looking at the wider topic…")
         default:
+            // The server's views can cover any European country, so there's no "of 14" for them.
+            if model.isFromServer {
+                return String(AttributedString(localized: "Covered in ^[\(model.coveredCountryCodes.count) country](inflect: true)").characters)
+            }
             let total = EuropeSourceDirectory.countryCodes.count
             return String(localized: "Covered in \(model.coveredCountryCodes.count) of \(total) countries")
         }
@@ -260,7 +269,7 @@ struct HowEuropeSeesItView: View {
     /// with coverage (tap one to jump to its card), a grey outline for the rest.
     private func countryStrip(proxy: ScrollViewProxy) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 6)], alignment: .leading, spacing: 6) {
-            ForEach(EuropeSourceDirectory.countryCodes, id: \.self) { code in
+            ForEach(stripCountryCodes, id: \.self) { code in
                 if model.coveredCountryCodes.contains(code) {
                     Button {
                         show(code, proxy: proxy)
@@ -276,6 +285,12 @@ struct HowEuropeSeesItView: View {
                 }
             }
         }
+    }
+
+    /// The app's countries, plus any other country the server's view covers (e.g. Denmark, Cyprus).
+    private var stripCountryCodes: [String] {
+        let known = EuropeSourceDirectory.countryCodes
+        return known + model.coveredCountryCodes.subtracting(known).sorted()
     }
 
     private func countryCapsule(_ code: String, isCovered: Bool) -> some View {
@@ -316,7 +331,12 @@ struct HowEuropeSeesItView: View {
             PlaceholderCard(lines: 3)
 
         case .notEnoughCoverage:
-            messageCard(String(localized: "Not enough coverage across Europe yet. Check back later.\n\nNo English-language outlets outside \(story.country.name) have covered this story or its wider topic in the last few days."))
+            // The server's message ("Not covered elsewhere yet…" or "Mostly a … story"), or the on-device one.
+            if let message = model.serverMessage {
+                messageCard(message)
+            } else {
+                messageCard(String(localized: "Not enough coverage across Europe yet. Check back later.\n\nNo English-language outlets outside \(story.country.name) have covered this story or its wider topic in the last few days."))
+            }
 
         case .summarising, .analysing, .done:
             // Empty regions are left out. Inside each, most articles first.
@@ -461,7 +481,8 @@ struct CountryCard: View {
             }
 
             SourcesSection(
-                sources: country.articles.map { Source(name: $0.outlet, url: $0.url, title: $0.title) },
+                // Articles in another language get a small tag (e.g. "DE") next to the outlet's name.
+                sources: country.articles.map { Source(name: $0.outlet, url: $0.url, title: $0.title, language: $0.language) },
                 title: nil,
                 background: EvenfoldTheme.cardInner
             )

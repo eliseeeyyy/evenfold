@@ -17,6 +17,8 @@ nonisolated struct CoverageArticle: Codable, Hashable, Identifiable {
     let url: URL
     /// When the outlet published it. `nil` if the feed didn't say.
     var publishedAt: Date? = nil
+    /// The article's language, e.g. "de" (server views only). `nil` means English.
+    var language: String? = nil
 
     var id: URL { url }
 }

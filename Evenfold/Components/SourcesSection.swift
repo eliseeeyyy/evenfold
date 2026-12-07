@@ -135,6 +135,16 @@ struct SourcesSection: View {
                         .font(EvenfoldTheme.Fonts.rowTitle)
                         .foregroundStyle(EvenfoldTheme.textPrimary)
                     LeanSideDot(sourceName: source.name)
+                    // An article in another language: a small tag, e.g. "DE".
+                    if let language = source.language, language != "en" {
+                        Text(verbatim: language.uppercased())
+                            .font(EvenfoldTheme.Fonts.note.weight(.semibold))
+                            .foregroundStyle(EvenfoldTheme.textSecondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .overlay(Capsule().strokeBorder(EvenfoldTheme.separator, lineWidth: 1))
+                            .accessibilityLabel(Locale.current.localizedString(forLanguageCode: language) ?? language)
+                    }
                 }
                 // The outlet's own headline, or its website when the headline isn't known.
                 if let headline = source.title ?? source.url.host()?.replacing("www.", with: "") {

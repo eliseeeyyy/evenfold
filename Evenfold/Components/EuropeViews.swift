@@ -164,7 +164,7 @@ struct EuropeCompareTable: View {
         var parts = [country.countryName]
         if let angle = country.angle { parts.append(String(localized: "angle \(angle)")) }
         if let concern = country.mainConcern { parts.append(String(localized: "main concern \(concern)")) }
-        parts.append(String(localized: "^[\(country.articles.count) article](inflect: true)"))
+        parts.append(String(AttributedString(localized: "^[\(country.articles.count) article](inflect: true)").characters))
         return parts.joined(separator: ", ")
     }
 }

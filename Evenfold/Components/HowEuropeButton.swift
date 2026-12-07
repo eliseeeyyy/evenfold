@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The full-width glass "How Europe sees it" button (with a globe and a Plus badge), shown on every Fold.
-/// Under the title it says how many other countries cover the story, from a quick free check
-/// of the RSS feeds that runs as soon as the button appears.
+/// Under the title it says how many other countries cover the story: for a server Fold, from the
+/// server's view (no checking needed); otherwise (offline) from a quick free check of the RSS feeds.
 /// Evenfold+ opens "How Europe sees it"; everyone else sees the Evenfold+ sheet.
 struct HowEuropeButton: View {
     let story: FoldStory
@@ -41,6 +41,8 @@ struct HowEuropeButton: View {
         .accessibilityHint("Shows how outlets in other European countries frame this story")
         .animation(EvenfoldTheme.Motion.standard, value: europeCheck)
         .task(id: story.id) {
+            // Server Folds already know their countries.
+            guard !usesServer else { return }
             // Wait until the page has settled (e.g. after sliding to the next story), so the
             // check never competes with the animation. Leaving the page before then skips it.
             try? await Task.sleep(for: .seconds(1))
@@ -56,9 +58,23 @@ struct HowEuropeButton: View {
         }
     }
 
+    /// True for a server Fold while the server can be reached: its view comes from the server.
+    private var usesServer: Bool {
+        story.isFromServer && ServerFolds.shared.isUsable
+    }
+
     /// e.g. "Checking European outlets…", "Covered in 3 countries", "Wider topic in 4 countries"
     /// or "Not covered elsewhere in Europe yet".
     private var europeStatus: String {
+        if usesServer {
+            let count = story.europeCountries ?? 0
+            if count > 0 {
+                return String(AttributedString(localized: "Covered in ^[\(count) country](inflect: true)").characters)
+            }
+            return story.isInternational == true
+                ? String(localized: "Not covered elsewhere yet")
+                : String(localized: "Mostly a \(story.country.name) story")
+        }
         guard let europeCheck else {
             return String(localized: "Checking European outlets…")
         }

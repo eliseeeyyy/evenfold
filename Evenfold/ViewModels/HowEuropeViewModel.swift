@@ -26,8 +26,10 @@ enum EuropeRegion: CaseIterable {
 }
 
 /// Runs "How Europe sees it" for one Fold and holds what the sheet shows.
-/// Once the search is done, the summary is streamed in first, then the country cards
-/// are filled in one at a time, as soon as each one is analysed.
+/// - For a server Fold: the view written on Evenfold's server (from English and native-language
+///   outlets), loaded only when the sheet opens.
+/// - Otherwise, or when the server can't be reached: made on this iPhone. Once the search is done,
+///   the summary is streamed in first, then the country cards are filled in one at a time.
 @Observable
 final class HowEuropeViewModel {
 
@@ -62,6 +64,11 @@ final class HowEuropeViewModel {
     /// Set when the cards are about the story's wider topic (e.g. "Professional snooker"),
     /// because no other country covered the story itself.
     private(set) var widerTopic: String?
+    /// True when the view came from the server (it can cover any European country, not just the app's list).
+    private(set) var isFromServer = false
+    /// What to say when the server has no view: "Not covered elsewhere yet — check back later"
+    /// (international stories) or "Mostly a United Kingdom story" (home news).
+    private(set) var serverMessage: String?
 
     /// Finds each country's articles.
     private let finder = EuropeCoverageFinder()
@@ -104,6 +111,26 @@ final class HowEuropeViewModel {
     /// Finds and analyses the coverage, or shows the saved result if there's a fresh one.
     func load(for story: FoldStory) async {
         guard phase == .idle else { return }
+
+        // A server Fold: use the server's view. Only if the server can't be reached is it made here.
+        if story.isFromServer, ServerFolds.shared.isUsable {
+            phase = .searching
+            switch await ServerFolds.shared.europeView(foldID: story.id) {
+            case .view(let view):
+                isFromServer = true
+                show(view.analysis, storyCountry: story.country.code)
+                return
+            case .none:
+                isFromServer = true
+                serverMessage = story.isInternational == true
+                    ? String(localized: "Not covered elsewhere yet — check back later")
+                    : String(localized: "Mostly a \(story.country.name) story")
+                phase = .notEnoughCoverage
+                return
+            case .unreachable:
+                phase = .idle
+            }
+        }
 
         // Saved in the last 6 hours? Show it straight away.
         if let saved = EuropeCoverageFinder.cache.value(for: story.id) {

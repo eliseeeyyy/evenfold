@@ -69,6 +69,15 @@ nonisolated struct FoldStory: Identifiable, Hashable, Codable {
     var whyItMatters: String? = nil
     /// True if the story is mainly about events abroad (server Folds only). `nil` when unknown.
     var isInternational: Bool? = nil
+    /// "Explain Simply": the Fold rewritten for a 15-year-old on the server. `nil` until it's ready
+    /// (or for Folds made on this iPhone, which use the on-device summary instead).
+    var simple: SimpleFold? = nil
+    /// How many countries the server's "How Europe sees it" view covers (0 = none yet).
+    /// `nil` for Folds made on this iPhone.
+    var europeCountries: Int? = nil
+
+    /// True for a Fold made on Evenfold's server (rather than on this iPhone).
+    var isFromServer: Bool { europeCountries != nil }
 
     /// True when the second side was written by Apple Intelligence because no other outlet
     /// covers the story (for the person's own text, or a story only one outlet reports).
@@ -118,12 +127,29 @@ nonisolated struct WordPair: Identifiable, Hashable, Codable {
     var id: String { leftWords + "|" + rightWords }
 }
 
+/// A Fold's In short, facts and sides rewritten for a 15-year-old (made on the server).
+nonisolated struct SimpleFold: Hashable, Codable {
+    struct Side: Hashable, Codable {
+        let label: String
+        let summary: String
+    }
+    let inShort: String
+    let facts: [String]
+    let sideA: Side?
+    let sideB: Side?
+}
+
 /// A news outlet and a link to its article.
 nonisolated struct Source: Identifiable, Hashable, Codable {
     let name: String
     let url: URL
     /// The article's headline, shown under the outlet's name. `nil` if it isn't known.
     var title: String? = nil
+    /// The article's language, e.g. "de". `nil` (or "en") for English: only other languages get a tag.
+    var language: String? = nil
+    /// "Guess the Side": a short neutral note on the headline's wording (server Folds, left-side and
+    /// right-side outlets only). `nil` if there isn't one.
+    var clue: String? = nil
 
     var id: URL { url }
 }

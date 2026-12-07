@@ -62,6 +62,34 @@ final class ServerFolds {
         storiesByKey[article.id] ?? storiesByKey[Self.linkKey(article.articleURL.absoluteString)]
     }
 
+    /// The newest copy of a server Fold, by its ID (e.g. to see if its simple version is ready now).
+    func story(foldID: String) -> FoldStory? {
+        storiesByKey["fold-" + foldID]
+    }
+
+    /// The answer to "How Europe sees it" for one Fold.
+    enum EuropeResult {
+        case view(ServerEuropeView)
+        /// The server has no view for this Fold (yet).
+        case none
+        /// The server couldn't be reached: use the on-device version.
+        case unreachable
+    }
+
+    /// Loads a Fold's "How Europe sees it" view (GET /v1/folds/{id}/europe), only when someone opens it.
+    func europeView(foldID: String) async -> EuropeResult {
+        do {
+            let view: ServerEuropeView = try await request("/v1/folds/\(foldID)/europe")
+            serverLog("Europe view from the server: \(view.countries.count) countries")
+            return .view(view)
+        } catch let error as ServerError where error.status == 404 {
+            return .none
+        } catch {
+            serverLog("Europe view: server unreachable (\(error.localizedDescription)); using the on-device version")
+            return .unreachable
+        }
+    }
+
     // MARK: - Loading
 
     /// Asks the server for the country's Today. Returns true if it answered.
@@ -114,7 +142,7 @@ final class ServerFolds {
         request.timeoutInterval = 10
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "HTTP \(status)"]) }
+        guard status == 200 else { throw ServerError(status: status) }
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 
@@ -138,6 +166,63 @@ final class ServerFolds {
         var key = link.lowercased().replacing("://www.", with: "://")
         while key.hasSuffix("/") { key.removeLast() }
         return key
+    }
+}
+
+/// The server answered, but not with "OK" (e.g. 404 Not Found, or 500).
+nonisolated struct ServerError: LocalizedError {
+    let status: Int
+    var errorDescription: String? { "HTTP \(status)" }
+}
+
+/// The answer to GET /v1/folds/{id}/europe (see evenfold-server/src/europe.ts, `EuropeView`).
+nonisolated struct ServerEuropeView: Codable, Sendable {
+    struct BigPicture: Codable, Sendable {
+        let agreedFacts: [String]
+        let differences: String
+    }
+    struct Article: Codable, Sendable {
+        let outlet: String
+        let language: String
+        let title: String
+        let link: String
+        let publishedAt: String
+    }
+    struct CountryView: Codable, Sendable {
+        let country: String
+        let angle: String
+        let framing: String
+        let onlyHere: String
+        let whyItMatters: String
+        let mainConcern: String
+        let articles: [Article]
+    }
+    let bigPicture: BigPicture
+    let countries: [CountryView]
+
+    /// The view in the shape the "How Europe sees it" screens already use.
+    var analysis: EuropeAnalysis {
+        EuropeAnalysis(
+            countries: countries.map { country in
+                CountryCoverage(
+                    countryCode: country.country,
+                    countryName: Country.with(code: country.country).name,
+                    angle: country.angle,
+                    framing: country.framing,
+                    mainConcern: country.mainConcern,
+                    onlyHere: country.onlyHere,
+                    whyItMatters: country.whyItMatters,
+                    articles: country.articles.compactMap { article in
+                        URL(string: article.link).map {
+                            CoverageArticle(title: article.title, outlet: article.outlet, url: $0,
+                                            publishedAt: ServerFold.date(article.publishedAt), language: article.language)
+                        }
+                    }
+                )
+            },
+            summary: EuropeSummary(agreedFacts: bigPicture.agreedFacts, differences: bigPicture.differences),
+            isAnalysed: true
+        )
     }
 }
 
@@ -201,6 +286,8 @@ nonisolated struct ServerFold: Codable, Sendable {
         let title: String
         let link: String
         let publishedAt: String
+        /// "Guess the Side" clue (left-side and right-side outlets only), or `nil`.
+        var clue: String? = nil
     }
 
     let id: String
@@ -221,6 +308,10 @@ nonisolated struct ServerFold: Codable, Sendable {
     let latestStoryAt: String
     /// A photo from one of the Fold's articles (only in /v1/today answers).
     var imageURL: String? = nil
+    /// "Explain Simply", or `nil` until the server has made it.
+    var simple: SimpleFold? = nil
+    /// How many countries its "How Europe sees it" view covers (0 = none yet).
+    var europeCountries: Int? = nil
 
     /// The ID of this Fold's row on Today. Stays the same when the Fold is remade with more outlets,
     /// so read, saved and hidden marks stay on it.
@@ -240,7 +331,7 @@ nonisolated struct ServerFold: Codable, Sendable {
             rightSide: sideB.map { FoldSide(label: $0.label, summary: $0.summary, sourceNames: $0.outlets) } ?? noSide,
             // Each outlet's lean comes from RSSFeeds.json by its name, the same file the server uses.
             sources: sources.compactMap { outlet in
-                URL(string: outlet.link).map { Source(name: outlet.outlet, url: $0, title: outlet.title) }
+                URL(string: outlet.link).map { Source(name: outlet.outlet, url: $0, title: outlet.title, clue: outlet.clue) }
             },
             wordPairs: wordsTheyUsed.map { WordPair(leftWords: $0.sideA, rightWords: $0.sideB) },
             isAIGenerated: true,
@@ -250,7 +341,9 @@ nonisolated struct ServerFold: Codable, Sendable {
             sidesChecked: true,
             factsVersion: FoldStory.currentFactsVersion,
             whyItMatters: whyItMatters,
-            isInternational: isInternational
+            isInternational: isInternational,
+            simple: simple,
+            europeCountries: europeCountries ?? 0
         )
     }
 

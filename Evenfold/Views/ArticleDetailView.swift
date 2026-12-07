@@ -171,7 +171,7 @@ struct ArticleDetailView: View {
                 .evenfoldSheet()
         }
         .sheet(isPresented: $showExplainer) {
-            ExplainSimplySheet(article: article, summaryModel: summaryModel)
+            ExplainSimplySheet(article: article, story: foldedStory, summaryModel: summaryModel)
                 .evenfoldSheet()
         }
         // Opened from Saved: show the saved Fold. Opened with "Unfold": start the Fold and scroll to it.
@@ -193,8 +193,10 @@ struct ArticleDetailView: View {
                   foldModel.state == .notFolded, foldModel.unavailableReason == nil else { return }
             startUnfolding()
         }
-        // Starts the plain-words summary as soon as the page opens, so "Explain Simply" is quick.
+        // The on-device plain-words summary is only the backup for when the server can't be reached
+        // (server Folds bring their own simple version). Started as the page opens, so it's quick.
         .task {
+            guard !ServerFolds.shared.isUsable else { return }
             await summaryModel.load(for: article)
         }
         // A left-side or right-side outlet's story opened without a centrist headline:
@@ -491,15 +493,65 @@ struct ArticleDetailView: View {
 // MARK: - Explain Simply
 
 /// The story in plain words, written on-device by Apple Intelligence.
+/// "Explain Simply". For a server Fold: its simple version (In short, facts and sides rewritten for a
+/// 15-year-old), or "Preparing simple version…" until the server has made it. Otherwise (offline, or a
+/// Fold made on this iPhone): the on-device plain-words summary, as before.
 private struct ExplainSimplySheet: View {
     let article: Article
+    let story: FoldStory?
     let summaryModel: ArticleSummaryViewModel
     @Environment(\.dismiss) private var dismiss
+    /// The newest copy of the Fold, in case its simple version arrived since the page opened.
+    @State private var fresh: FoldStory?
+
+    private var shown: FoldStory? { fresh ?? story }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
+                    if let simple = shown?.simple {
+                        SimpleFoldText(simple: simple)
+                        Text("Written simply by Evenfold's AI · Check sources")
+                            .font(EvenfoldTheme.Fonts.note)
+                            .foregroundStyle(EvenfoldTheme.textTertiary)
+                    } else if let shown, shown.isFromServer, ServerFolds.shared.isUsable {
+                        HStack(spacing: EvenfoldTheme.gapSmall) {
+                            ProgressView()
+                            Text("Preparing simple version…")
+                                .font(EvenfoldTheme.Fonts.meta)
+                                .foregroundStyle(EvenfoldTheme.textSecondary)
+                        }
+                    } else {
+                        onDeviceSummary
+                    }
+                }
+                .evenfoldCard()
+                .padding(EvenfoldTheme.screenPadding)
+            }
+            .evenfoldScreen()
+            .navigationTitle("Explain Simply")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") {
+                        dismiss()
+                    }
+                }
+            }
+            // Not ready when the page opened? Check the server again (it makes them every 15 minutes).
+            .task {
+                guard let story, story.isFromServer, story.simple == nil else { return }
+                await ServerFolds.shared.loadToday(story.country.code, force: false)
+                fresh = ServerFolds.shared.story(foldID: story.id)
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// The on-device plain-words summary (the backup when the server can't be reached).
+    @ViewBuilder
+    private var onDeviceSummary: some View {
                     switch summaryModel.state {
                     case .ready(let text):
                         Text(text)
@@ -531,22 +583,52 @@ private struct ExplainSimplySheet: View {
                             .font(EvenfoldTheme.Fonts.body)
                             .foregroundStyle(EvenfoldTheme.textSecondary)
                     }
-                }
-                .evenfoldCard()
-                .padding(EvenfoldTheme.screenPadding)
-            }
-            .evenfoldScreen()
-            .navigationTitle("Explain Simply")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") {
-                        dismiss()
+    }
+}
+
+/// A server Fold's simple version: In short, then the facts, then Side A and Side B (if it has sides).
+private struct SimpleFoldText: View {
+    let simple: SimpleFold
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
+            Text(simple.inShort)
+                .font(EvenfoldTheme.Fonts.body)
+                .foregroundStyle(EvenfoldTheme.textPrimary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !simple.facts.isEmpty {
+                VStack(alignment: .leading, spacing: EvenfoldTheme.gapSmall) {
+                    Text("The facts")
+                        .evenfoldSectionLabel()
+                    ForEach(simple.facts, id: \.self) { fact in
+                        HStack(alignment: .firstTextBaseline, spacing: EvenfoldTheme.gapSmall) {
+                            Text(verbatim: "–")
+                                .foregroundStyle(EvenfoldTheme.textTertiary)
+                            Text(fact)
+                                .foregroundStyle(EvenfoldTheme.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .font(EvenfoldTheme.Fonts.body)
                     }
                 }
             }
+
+            ForEach([("● SIDE A", simple.sideA), ("○ SIDE B", simple.sideB)], id: \.0) { title, side in
+                if let side {
+                    VStack(alignment: .leading, spacing: EvenfoldTheme.gapTiny) {
+                        Text(verbatim: "\(title) · \(side.label)")
+                            .evenfoldSectionLabel()
+                        Text(side.summary)
+                            .font(EvenfoldTheme.Fonts.body)
+                            .foregroundStyle(EvenfoldTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
         }
-        .presentationDetents([.medium, .large])
     }
 }
 
