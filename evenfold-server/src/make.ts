@@ -71,10 +71,17 @@ export interface FoldReport {
   deleted: number;
 }
 
-/** The countries to fold: every country with feeds (not "europe"), or only the ones in FOLD_COUNTRIES. */
+/**
+ * The countries that get Folds: the UK and Ireland (to keep costs down before launch). Every other
+ * country still has its news collected, shown on Today as "More headlines", and used to find other
+ * countries' coverage for "How Europe sees it". FOLD_COUNTRIES (for testing) can narrow it further.
+ */
+export const foldedCountries = ["gb", "ie"];
+
+/** The countries to fold now: `foldedCountries`, or only the ones in FOLD_COUNTRIES. */
 export function foldCountries(env: FoldEnv): string[] {
   const chosen = (env.FOLD_COUNTRIES ?? "").split(",").map((code) => code.trim().toLowerCase()).filter(Boolean);
-  return [...countryCodes].filter((code) => code !== "europe" && (chosen.length === 0 || chosen.includes(code))).sort();
+  return foldedCountries.filter((code) => countryCodes.has(code) && (chosen.length === 0 || chosen.includes(code)));
 }
 
 /** A saved Fold, as needed to recognise its group again. */

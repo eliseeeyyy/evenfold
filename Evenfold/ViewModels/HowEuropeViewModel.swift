@@ -69,6 +69,9 @@ final class HowEuropeViewModel {
     /// What to say when the server has no view: "Not covered elsewhere yet — check back later"
     /// (international stories) or "Mostly a United Kingdom story" (home news).
     private(set) var serverMessage: String?
+    /// True while the server makes the view for the first time (about 30 seconds): the sheet says
+    /// "Preparing…" over its placeholder cards.
+    private(set) var isPreparing = false
 
     /// Finds each country's articles.
     private let finder = EuropeCoverageFinder()
@@ -114,6 +117,19 @@ final class HowEuropeViewModel {
 
         // A server Fold: use the server's view. Only if the server can't be reached is it made here.
         if story.isFromServer, ServerFolds.shared.isUsable {
+            let noMessage = story.isInternational == true
+                ? String(localized: "Not covered elsewhere yet — check back later")
+                : String(localized: "Mostly a \(story.country.name) story")
+            // The server already looked and found nothing: say so straight away.
+            if story.europeChecked == true, (story.europeCountries ?? 0) == 0 {
+                isFromServer = true
+                serverMessage = noMessage
+                phase = .notEnoughCoverage
+                return
+            }
+            // No view yet: the server makes it now (and saves it for everyone).
+            isPreparing = (story.europeCountries ?? 0) == 0
+            defer { isPreparing = false }
             phase = .searching
             switch await ServerFolds.shared.europeView(foldID: story.id) {
             case .view(let view):
@@ -122,9 +138,7 @@ final class HowEuropeViewModel {
                 return
             case .none:
                 isFromServer = true
-                serverMessage = story.isInternational == true
-                    ? String(localized: "Not covered elsewhere yet — check back later")
-                    : String(localized: "Mostly a \(story.country.name) story")
+                serverMessage = noMessage
                 phase = .notEnoughCoverage
                 return
             case .unreachable:

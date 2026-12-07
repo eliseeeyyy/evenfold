@@ -10,12 +10,16 @@
 //    the angle, how its outlets framed it, what only they mention, why it matters there, and their
 //    main concern. It's checked like a Fold (complete sentences, nothing copied); anything wrong is
 //    sent back once. The view is saved with the Fold.
-// 4. Each view is checked again every 3 hours, and rewritten only if new countries have joined.
+// 4. Views are made on demand: the first time someone opens "How Europe sees it" on a Fold, the app
+//    asks the server (POST /v1/folds/{id}/europe), which makes it and saves it for everyone. Opened
+//    again more than 3 hours later, it's checked for new countries (and rewritten only if some joined).
+//    Folds about home news (not international) get no view, without asking Claude.
+// Step 1 runs every 15 minutes for every country, so coverage abroad is always ready to be found.
 import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { cleanDescription, copiedRun, looksCutOff } from "./check";
-import { ask, model } from "./claude";
+import { ask, cachedSystem, model } from "./claude";
 import type { CheckedFold } from "./fold";
 import { embedMultilingual, packVector, similarityOf, unpackVector } from "./vectors";
 
@@ -102,7 +106,7 @@ export interface EuropeView {
 }
 
 /** Gives the newest headlines without a multilingual embedding one (at most `headlinesEmbeddedPerRun`). */
-async function embedNewHeadlines(env: { DB: D1Database; AI?: Ai }): Promise<number> {
+export async function embedNewHeadlines(env: { DB: D1Database; AI?: Ai }): Promise<number> {
   const { results } = await env.DB
     .prepare("SELECT id, title FROM stories WHERE embedding_m3 IS NULL AND published_at >= ? ORDER BY published_at DESC LIMIT ?")
     .bind(Date.now() - lookBack, headlinesEmbeddedPerRun)
@@ -155,7 +159,7 @@ async function writeView(client: Anthropic, db: D1Database, fold: CheckedFold, b
     const response = await ask(
       client,
       db,
-      { model, max_tokens: 8000, output_config: { effort: "medium", format: zodOutputFormat(EuropeAnswer) }, system: instructions,
+      { model, max_tokens: 8000, output_config: { effort: "medium", format: zodOutputFormat(EuropeAnswer) }, system: cachedSystem(instructions),
         messages: [{ role: "user", content }] },
       `europe · "${fold.neutralHeadline.slice(0, 50)}" · ${byCountry.size} countries · round ${round}`,
       "europe",
@@ -186,24 +190,52 @@ async function writeView(client: Anthropic, db: D1Database, fold: CheckedFold, b
   return null;
 }
 
-/** Makes or updates the views for international Folds that need one (at most `foldsPerRun`). */
-export async function makeEuropeViews(client: Anthropic, env: { DB: D1Database; AI?: Ai }): Promise<{ written: number; checked: number }> {
-  const now = Date.now();
-  const embedded = await embedNewHeadlines(env);
-  if (embedded > 0) console.log(`[Europe] ${embedded} new headlines embedded (multilingual)`);
+/** True if the Fold's view is fresh enough (checked in the last 3 hours), so it needn't be checked again. */
+export async function europeViewIsFresh(db: D1Database, foldID: string): Promise<boolean> {
+  const row = await db.prepare("SELECT checked_at FROM europe_views WHERE fold_id = ?").bind(foldID).first<{ checked_at: number }>();
+  return row !== null && Date.now() - row.checked_at < recheckAfter;
+}
 
-  // International Folds without a view, or whose view is due a check.
-  const { results: folds } = await env.DB
-    .prepare(
-      `SELECT folds.id, folds.country, folds.fold_json, europe_views.countries AS seen FROM folds
-       LEFT JOIN europe_views ON europe_views.fold_id = folds.id
-       WHERE folds.status = 'ok' AND folds.latest_story_at >= ? AND folds.fold_json LIKE '%"isInternational":true%'
-         AND (europe_views.fold_id IS NULL OR europe_views.checked_at < ?)
-       ORDER BY folds.outlet_count DESC LIMIT ?`,
-    )
-    .bind(now - 48 * hour, now - recheckAfter, foldsPerRun)
-    .all<{ id: string; country: string; fold_json: string; seen: string | null }>();
+/**
+ * Makes or updates "How Europe sees it": for one Fold (`onlyID`, when the app asks for it), or for the
+ * international Folds that need one (at most `foldsPerRun`).
+ */
+export async function makeEuropeViews(client: Anthropic, env: { DB: D1Database; AI?: Ai }, onlyID?: string): Promise<{ written: number; checked: number }> {
+  const now = Date.now();
+
+  // The Fold asked for, or international Folds without a view (or whose view is due a check).
+  const { results: folds } = onlyID
+    ? await env.DB
+        .prepare(
+          `SELECT folds.id, folds.country, folds.fold_json, europe_views.countries AS seen FROM folds
+           LEFT JOIN europe_views ON europe_views.fold_id = folds.id WHERE folds.id = ? AND folds.status = 'ok'`,
+        )
+        .bind(onlyID)
+        .all<{ id: string; country: string; fold_json: string; seen: string | null }>()
+    : await env.DB
+        .prepare(
+          `SELECT folds.id, folds.country, folds.fold_json, europe_views.countries AS seen FROM folds
+           LEFT JOIN europe_views ON europe_views.fold_id = folds.id
+           WHERE folds.status = 'ok' AND folds.latest_story_at >= ? AND folds.fold_json LIKE '%"isInternational":true%'
+             AND (europe_views.fold_id IS NULL OR europe_views.checked_at < ?)
+           ORDER BY folds.outlet_count DESC LIMIT ?`,
+        )
+        .bind(now - 48 * hour, now - recheckAfter, foldsPerRun)
+        .all<{ id: string; country: string; fold_json: string; seen: string | null }>();
   if (folds.length === 0) return { written: 0, checked: 0 };
+
+  // Home news gets no view: noted as checked, without asking Claude.
+  const homeNews = folds.filter((row) => !(JSON.parse(row.fold_json) as CheckedFold).isInternational);
+  for (const row of homeNews) {
+    await env.DB
+      .prepare(
+        `INSERT INTO europe_views (fold_id, view_json, countries, checked_at, updated_at) VALUES (?, NULL, '[]', ?, ?)
+         ON CONFLICT (fold_id) DO UPDATE SET checked_at = excluded.checked_at`,
+      )
+      .bind(row.id, now, now)
+      .run();
+  }
+  if (homeNews.length === folds.length) return { written: 0, checked: folds.length };
 
   // Every headline from the last 72 hours, read once for all these Folds.
   const { results: rows } = await env.DB
@@ -218,13 +250,14 @@ export async function makeEuropeViews(client: Anthropic, env: { DB: D1Database; 
     description: row.description as string | null, link: row.link as string, publishedAt: row.published_at as number,
     vector: unpackVector(row.embedding_m3 as string),
   }));
-  const foldVectors = await embedMultilingual(env.AI, folds.map((row) => {
+  const international = folds.filter((row) => !homeNews.includes(row));
+  const foldVectors = await embedMultilingual(env.AI, international.map((row) => {
     const fold = JSON.parse(row.fold_json) as CheckedFold;
     return `${fold.neutralHeadline} ${fold.inShort}`;
   }));
 
   let written = 0;
-  for (const [index, row] of folds.entries()) {
+  for (const [index, row] of international.entries()) {
     const fold = JSON.parse(row.fold_json) as CheckedFold;
     const vector = foldVectors[index];
     if (!vector) continue;

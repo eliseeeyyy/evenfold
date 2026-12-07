@@ -25,6 +25,10 @@ final class ServerFolds {
     /// The one shared store, used by Today and `ServerFoldService`.
     static let shared = ServerFolds()
 
+    /// The countries with Folds (the same list as `foldedCountries` on the server). The others show
+    /// their headlines only, with "Folds coming soon".
+    static let foldedCountries: Set<String> = ["gb", "ie"]
+
     /// True when the last try to reach the server failed (no internet, or a server error).
     private(set) var isOffline = false
 
@@ -76,10 +80,11 @@ final class ServerFolds {
         case unreachable
     }
 
-    /// Loads a Fold's "How Europe sees it" view (GET /v1/folds/{id}/europe), only when someone opens it.
+    /// A Fold's "How Europe sees it" view, only when someone opens it. POST /v1/folds/{id}/europe
+    /// returns the saved view at once, or (the first time) makes it, which can take about 30 seconds.
     func europeView(foldID: String) async -> EuropeResult {
         do {
-            let view: ServerEuropeView = try await request("/v1/folds/\(foldID)/europe")
+            let view: ServerEuropeView = try await request("/v1/folds/\(foldID)/europe", method: "POST", timeout: 60)
             serverLog("Europe view from the server: \(view.countries.count) countries")
             return .view(view)
         } catch let error as ServerError where error.status == 404 {
@@ -105,6 +110,19 @@ final class ServerFolds {
         let worked = await download.value
         downloads[countryCode] = nil
         return worked
+    }
+
+    /// A Fold's "Explain Simply" version. POST /v1/folds/{id}/simple returns the saved one at once, or
+    /// (the first time) makes it, which takes a few seconds. `nil` if it can't be made right now.
+    func simpleVersion(foldID: String) async -> SimpleFold? {
+        struct Answer: Decodable { let simple: SimpleFold }
+        do {
+            let answer: Answer = try await request("/v1/folds/\(foldID)/simple", method: "POST", timeout: 30)
+            return answer.simple
+        } catch {
+            serverLog("Explain Simply: couldn't get the simple version (\(error.localizedDescription))")
+            return nil
+        }
     }
 
     /// One Fold by its ID (GET /v1/folds/{id}), e.g. for a link to a Fold. `nil` if it can't be loaded.
@@ -133,13 +151,15 @@ final class ServerFolds {
         }
     }
 
-    /// Sends a GET request with the app's key and reads the JSON answer.
-    private func request<Answer: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> Answer {
+    /// Sends a request with the app's key and reads the JSON answer.
+    /// - Parameter timeout: Normally 10 seconds (if the server is slow, the app falls back to its saved
+    ///   Folds); longer for requests that make something with Claude.
+    private func request<Answer: Decodable>(_ path: String, query: [URLQueryItem] = [], method: String = "GET", timeout: TimeInterval = 10) async throws -> Answer {
         guard let base = APIKeys.serverURL, let key = APIKeys.serverKey else { throw URLError(.userAuthenticationRequired) }
         var request = URLRequest(url: base.appending(path: path).appending(queryItems: query))
+        request.httpMethod = method
         request.setValue(key, forHTTPHeaderField: "X-Evenfold-Key")
-        // Never wait long: if the server is slow, the app falls back to its saved Folds.
-        request.timeoutInterval = 10
+        request.timeoutInterval = timeout
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw ServerError(status: status) }
@@ -228,6 +248,8 @@ nonisolated struct ServerEuropeView: Codable, Sendable {
 
 /// The answer to GET /v1/today?country=gb (see evenfold-server/src/index.ts, `today`).
 nonisolated struct TodayAnswer: Codable, Sendable {
+    /// False for countries without Folds yet: everything is in `moreHeadlines`. (Missing in older answers: true.)
+    var hasFolds: Bool? = nil
     /// Today's Daily Fold (also in `folds`), or `nil` before it's picked.
     let dailyFold: ServerFold?
     /// Every Fold from the last 48 hours, newest first.
@@ -312,6 +334,8 @@ nonisolated struct ServerFold: Codable, Sendable {
     var simple: SimpleFold? = nil
     /// How many countries its "How Europe sees it" view covers (0 = none yet).
     var europeCountries: Int? = nil
+    /// True if the server looked for coverage abroad and found none.
+    var europeChecked: Bool? = nil
 
     /// The ID of this Fold's row on Today. Stays the same when the Fold is remade with more outlets,
     /// so read, saved and hidden marks stay on it.
@@ -343,7 +367,8 @@ nonisolated struct ServerFold: Codable, Sendable {
             whyItMatters: whyItMatters,
             isInternational: isInternational,
             simple: simple,
-            europeCountries: europeCountries ?? 0
+            europeCountries: europeCountries ?? 0,
+            europeChecked: europeChecked ?? false
         )
     }
 

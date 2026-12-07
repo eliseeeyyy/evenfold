@@ -1,7 +1,7 @@
 // "Explain Simply": each Fold's In short, facts and sides rewritten for a 15-year-old by Claude.
 //
-// After each run's Folds are made, every shown Fold from the last 48 hours without a simple version
-// gets one. Folds are sent 5 to a request (cheaper than one each). The answer is checked like a Fold
+// Made on demand: the first time someone opens Explain Simply on a Fold, the app asks the server
+// (POST /v1/folds/{id}/simple), which makes it, saves it for everyone, and returns it. The answer is checked like a Fold
 // (complete sentences, nothing copied from the articles, the same number of facts); anything wrong
 // is sent back once with the reason. A Fold whose simple version still fails is marked as skipped,
 // so it isn't tried every 15 minutes. When a Fold is remade, its simple version is made again.
@@ -9,7 +9,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { copiedRun, looksCutOff } from "./check";
-import { ask, model } from "./claude";
+import { ask, cachedSystem, model } from "./claude";
 import type { CheckedFold } from "./fold";
 
 /** Folds sent in one request. */
@@ -87,7 +87,7 @@ async function simplify(client: Anthropic, db: D1Database, jobs: Job[], notes: M
       model,
       max_tokens: 8000,
       output_config: { effort: "low", format: zodOutputFormat(SimpleAnswer) },
-      system: instructions,
+      system: cachedSystem(instructions),
       messages: [{ role: "user", content: `Rewrite these briefings (JSON):\n${JSON.stringify(briefings, null, 1)}` }],
     },
     `simple · ${jobs.length} Folds${notes.size > 0 ? " · second try" : ""}`,
@@ -96,16 +96,24 @@ async function simplify(client: Anthropic, db: D1Database, jobs: Job[], notes: M
   return new Map((response.parsed_output?.folds ?? []).map(({ id, ...simple }) => [id, simple as SimpleVersion]));
 }
 
-/** Makes the missing simple versions (at most `requestsPerRun` requests). Returns how many were saved. */
-export async function makeSimpleVersions(client: Anthropic, db: D1Database): Promise<{ made: number; skipped: number }> {
-  const { results } = await db
-    .prepare(
-      `SELECT id, fold_json, sources FROM folds
-       WHERE status = 'ok' AND simple_json IS NULL AND latest_story_at >= ?
-       ORDER BY latest_story_at DESC LIMIT ?`,
-    )
-    .bind(Date.now() - 48 * 60 * 60 * 1000, foldsPerRequest * requestsPerRun)
-    .all<{ id: string; fold_json: string; sources: string }>();
+/**
+ * Makes the missing simple versions: for one Fold (`onlyID`, when the app asks for it), or for the
+ * newest Folds without one (at most `requestsPerRun` requests). Returns how many were saved.
+ */
+export async function makeSimpleVersions(client: Anthropic, db: D1Database, onlyID?: string): Promise<{ made: number; skipped: number }> {
+  const { results } = onlyID
+    ? await db
+        .prepare("SELECT id, fold_json, sources FROM folds WHERE id = ? AND status = 'ok' AND simple_json IS NULL")
+        .bind(onlyID)
+        .all<{ id: string; fold_json: string; sources: string }>()
+    : await db
+        .prepare(
+          `SELECT id, fold_json, sources FROM folds
+           WHERE status = 'ok' AND simple_json IS NULL AND latest_story_at >= ?
+           ORDER BY latest_story_at DESC LIMIT ?`,
+        )
+        .bind(Date.now() - 48 * 60 * 60 * 1000, foldsPerRequest * requestsPerRun)
+        .all<{ id: string; fold_json: string; sources: string }>();
   const save = db.prepare("UPDATE folds SET simple_json = ? WHERE id = ?");
   let made = 0;
   let skipped = 0;

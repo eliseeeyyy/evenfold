@@ -334,6 +334,9 @@ struct NewsView: View {
     /// The time filter, the Daily Fold card, then "More Folds" in time sections.
     @ViewBuilder
     private func loadedFeed(_ allArticles: [Article]) -> some View {
+        if !viewModel.hasFolds {
+            headlinesOnlyFeed
+        } else {
         // Hidden ("Not Interested") and muted-topic stories are left out.
         let wanted = allArticles.filter(isWanted)
         // ◐ on: only the stories that open with Side A / Side B.
@@ -440,6 +443,20 @@ struct NewsView: View {
             .foregroundStyle(EvenfoldTheme.textTertiary)
             .frame(maxWidth: .infinity)
             .padding(.top, EvenfoldTheme.gapSmall)
+        }
+    }
+
+    /// Today for a country without Folds yet: a short note, then its headlines (open).
+    @ViewBuilder
+    private var headlinesOnlyFeed: some View {
+        Label("Folds coming soon for \(Country.with(code: selectedCountryCode).name). Here are today's headlines.", systemImage: "hourglass")
+            .font(EvenfoldTheme.Fonts.meta)
+            .foregroundStyle(EvenfoldTheme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        MoreHeadlinesSection(headlines: viewModel.moreHeadlines, startsOpen: true) { link in
+            readerLink = ReaderLink(url: link)
+        }
     }
 
     /// One story row that opens its Fold page. `isDimmed` for the older time sections.

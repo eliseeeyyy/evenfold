@@ -1,22 +1,28 @@
 // "Guess the Side" clues: for headlines from left-side and right-side outlets, a short neutral note
 // on the wording choices (which words it picks, what it puts first), written by Claude.
 //
+// Clues aren't urgent, so they go through Anthropic's Message Batches API at half price:
+// 1. Each run first collects any batch that has finished (most finish within an hour) and saves
+//    the clues that pass the checks below.
+// 2. Then it sends one new batch for headlines that still need a clue: up to 5 requests of 8 headlines.
+// A rejected clue is asked for once more, in the next batch, with the reason; if it fails again it's
+// saved as empty (never shown, never asked again).
+//
 // Only headlines in Folds with both sides get one (those are the ones to guess). Claude is never told
 // the outlet or its lean, so the clue can't give the answer away; it compares the headline with the
-// Fold's neutral headline. Headlines are sent 8 to a request. A clue is rejected if it names an outlet
-// or a side, says who is right, copies the headline, or isn't 1 or 2 complete sentences; rejected
-// ones are asked for once more, and if they fail again they're saved as empty (never shown, never retried).
+// Fold's neutral headline. A clue is rejected if it names an outlet or a side, says who is right,
+// copies the headline, or isn't 1 or 2 complete sentences.
 import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { copiedRun, looksCutOff } from "./check";
-import { ask, model } from "./claude";
+import { model, recordTokens, reserveRequests, tokensOf } from "./claude";
 import type { CheckedFold } from "./fold";
 
 /** Headlines sent in one request. */
 const headlinesPerRequest = 8;
-/** The most requests per run. */
-const requestsPerRun = 5;
+/** The most requests in one batch (one batch is sent per run). */
+const requestsPerBatch = 5;
 /** Left-side and right-side leans: the outlets whose headlines are guessed. */
 const sideLeans = new Set(["left", "centreLeft", "centreRight", "right"]);
 
@@ -53,83 +59,137 @@ function problemWith(clue: string, headline: string, outlet: string): string | n
   return null;
 }
 
+/** One headline to write a clue for. `attempts` counts the tries so far; `note` is why the last one failed. */
 interface Job {
-  number: number;
   link: string;
   country: string;
   outlet: string;
   lean: string;
   headline: string;
   neutralHeadline: string;
+  attempts: number;
+  note: string | null;
 }
 
-/** Makes clues for headlines that don't have one yet (at most `requestsPerRun` requests). */
-export async function makeClues(client: Anthropic, db: D1Database): Promise<{ made: number; skipped: number }> {
+/** Saves a clue, or an empty one with the reason (`attempts` says how many tries it has had). */
+async function save(db: D1Database, job: Job, clue: string, attempts: number, note: string | null) {
+  await db
+    .prepare("INSERT OR REPLACE INTO clues (link, country, outlet, lean, headline, clue, created_at, attempts, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(job.link, job.country, job.outlet, job.lean, job.headline, clue, Date.now(), attempts, note)
+    .run();
+}
+
+/** Collects the batches that have finished and saves their clues. Returns how many were saved and skipped. */
+async function collectBatches(client: Anthropic, db: D1Database) {
+  let made = 0;
+  let rejected = 0;
+  const { results: pending } = await db.prepare("SELECT id, jobs, created_at FROM clue_batches").all<{ id: string; jobs: string; created_at: number }>();
+  for (const row of pending) {
+    const batch = await client.messages.batches.retrieve(row.id);
+    if (batch.processing_status !== "ended") {
+      // Batches always end within 24 hours; anything older is forgotten (its headlines are asked again).
+      if (Date.now() - row.created_at > 25 * 60 * 60 * 1000) await db.prepare("DELETE FROM clue_batches WHERE id = ?").bind(row.id).run();
+      continue;
+    }
+    const jobsByRequest = JSON.parse(row.jobs) as Record<string, Job[]>;
+    for await (const result of await client.messages.batches.results(row.id)) {
+      const jobs = jobsByRequest[result.custom_id] ?? [];
+      // Errored or expired: no clue saved, so these headlines are simply asked for again next run.
+      if (result.result.type !== "succeeded") continue;
+      const message = result.result.message;
+      await recordTokens(db, "clues", tokensOf(message.usage));
+      const text = message.content.find((block) => block.type === "text")?.text ?? "";
+      let answers = new Map<number, string>();
+      try {
+        const parsed = ClueAnswer.safeParse(JSON.parse(text));
+        if (parsed.success) answers = new Map(parsed.data.clues.map((item) => [item.number, item.clue.trim()]));
+      } catch {
+        // Not JSON: every clue in this request counts as rejected.
+      }
+      for (const [index, job] of jobs.entries()) {
+        const clue = answers.get(index + 1) ?? "";
+        const problem = problemWith(clue, job.headline, job.outlet);
+        if (!problem) {
+          await save(db, job, clue, job.attempts + 1, null);
+          made++;
+        } else {
+          // Saved empty with the reason: asked once more if this was the first try, otherwise never again.
+          await save(db, job, "", job.attempts + 1, problem);
+          rejected++;
+          if (job.attempts + 1 >= 2) console.warn(`[Clues] skipped "${job.headline}": ${problem}`);
+        }
+      }
+    }
+    await db.prepare("DELETE FROM clue_batches WHERE id = ?").bind(row.id).run();
+  }
+  return { made, rejected };
+}
+
+/** Sends one batch for headlines that still need a clue. Returns how many headlines it asked about. */
+async function sendBatch(client: Anthropic, db: D1Database): Promise<number> {
   const { results } = await db
-    .prepare(
-      `SELECT country, fold_json, sources FROM folds
-       WHERE status = 'ok' AND latest_story_at >= ? ORDER BY latest_story_at DESC`,
-    )
+    .prepare("SELECT country, fold_json, sources FROM folds WHERE status = 'ok' AND latest_story_at >= ? ORDER BY latest_story_at DESC")
     .bind(Date.now() - 48 * 60 * 60 * 1000)
     .all<{ country: string; fold_json: string; sources: string }>();
-  const { results: done } = await db.prepare("SELECT link FROM clues").all<{ link: string }>();
-  const hasClue = new Set(done.map((row) => row.link));
+  const { results: done } = await db.prepare("SELECT link, clue, attempts, note FROM clues").all<{ link: string; clue: string; attempts: number; note: string | null }>();
+  const saved = new Map(done.map((row) => [row.link, row]));
+  // Headlines already waiting in a batch aren't asked about twice.
+  const { results: pending } = await db.prepare("SELECT jobs FROM clue_batches").all<{ jobs: string }>();
+  const waiting = new Set(pending.flatMap((row) => Object.values(JSON.parse(row.jobs) as Record<string, Job[]>).flat().map((job) => job.link)));
 
-  // Every left-side or right-side headline in a Fold with both sides, without a clue yet.
+  // Left-side and right-side headlines in Folds with both sides: no clue yet, or rejected once.
   const jobs: Job[] = [];
   for (const row of results) {
     const fold = JSON.parse(row.fold_json) as CheckedFold;
     if (!fold.sideA || !fold.sideB) continue;
     for (const source of JSON.parse(row.sources) as Array<{ outlet: string; lean: string; title: string; link: string }>) {
-      if (!sideLeans.has(source.lean) || hasClue.has(source.link)) continue;
-      hasClue.add(source.link);
-      jobs.push({ number: jobs.length + 1, link: source.link, country: row.country, outlet: source.outlet, lean: source.lean, headline: source.title, neutralHeadline: fold.neutralHeadline });
+      if (!sideLeans.has(source.lean) || waiting.has(source.link)) continue;
+      const previous = saved.get(source.link);
+      if (previous && (previous.clue !== "" || previous.attempts >= 2)) continue;
+      waiting.add(source.link);
+      jobs.push({ link: source.link, country: row.country, outlet: source.outlet, lean: source.lean, headline: source.title,
+        neutralHeadline: fold.neutralHeadline, attempts: previous?.attempts ?? 0, note: previous?.note ?? null });
     }
   }
-  const queue = jobs.slice(0, headlinesPerRequest * requestsPerRun);
-  const save = db.prepare("INSERT OR REPLACE INTO clues (link, country, outlet, lean, headline, clue, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  let made = 0;
-  let skipped = 0;
+  const queue = jobs.slice(0, headlinesPerRequest * requestsPerBatch);
+  if (queue.length === 0) return 0;
 
+  // One request per 8 headlines, all in one batch. Each request counts towards the daily cap.
+  const requests: Record<string, Job[]> = {};
   for (let start = 0; start < queue.length; start += headlinesPerRequest) {
-    let waiting = queue.slice(start, start + headlinesPerRequest);
-    let notes = new Map<number, string>();
-    for (let round = 1; round <= 2 && waiting.length > 0; round++) {
-      const list = waiting
-        .map((job) => `${job.number}. Neutral headline: ${job.neutralHeadline}\n   Outlet's headline: ${job.headline}` +
-          (notes.has(job.number) ? `\n   (Your last clue was rejected: ${notes.get(job.number)})` : ""))
-        .join("\n\n");
-      const response = await ask(
-        client,
-        db,
-        { model, max_tokens: 4000, output_config: { effort: "low", format: zodOutputFormat(ClueAnswer) }, system: instructions,
-          messages: [{ role: "user", content: list }] },
-        `clues · ${waiting.length} headlines${round === 2 ? " · second try" : ""}`,
-        "clues",
-      );
-      const answers = new Map((response.parsed_output?.clues ?? []).map((item) => [item.number, item.clue.trim()]));
-      const failed: Job[] = [];
-      notes = new Map();
-      for (const job of waiting) {
-        const clue = answers.get(job.number) ?? "";
-        const problem = problemWith(clue, job.headline, job.outlet);
-        if (!problem) {
-          await save.bind(job.link, job.country, job.outlet, job.lean, job.headline, clue, Date.now()).run();
-          made++;
-        } else {
-          failed.push(job);
-          notes.set(job.number, problem);
-        }
-      }
-      waiting = failed;
-    }
-    // Still wrong after the second try: saved empty, so it's never shown and never retried.
-    for (const job of waiting) {
-      console.warn(`[Clues] skipped "${job.headline}": ${notes.get(job.number)}`);
-      await save.bind(job.link, job.country, job.outlet, job.lean, job.headline, "", Date.now()).run();
-      skipped++;
-    }
+    requests[`clues-${start / headlinesPerRequest + 1}`] = queue.slice(start, start + headlinesPerRequest);
   }
-  if (queue.length > 0) console.log(`[Clues] ${made} clues made, ${skipped} skipped, ${jobs.length - queue.length} waiting`);
-  return { made, skipped };
+  if (!(await reserveRequests(db, Object.keys(requests).length))) {
+    console.warn("[Clues] the daily cap is reached: no clue batch until midnight (UK time)");
+    return 0;
+  }
+  const batch = await client.messages.batches.create({
+    requests: Object.entries(requests).map(([customID, group]) => ({
+      custom_id: customID,
+      params: {
+        model,
+        max_tokens: 4000,
+        output_config: { effort: "low", format: zodOutputFormat(ClueAnswer) },
+        system: instructions,
+        messages: [{
+          role: "user",
+          content: group
+            .map((job, index) => `${index + 1}. Neutral headline: ${job.neutralHeadline}\n   Outlet's headline: ${job.headline}` +
+              (job.note ? `\n   (Your last clue was rejected: ${job.note})` : ""))
+            .join("\n\n"),
+        }],
+      },
+    })),
+  });
+  await db.prepare("INSERT INTO clue_batches (id, jobs, created_at) VALUES (?, ?, ?)").bind(batch.id, JSON.stringify(requests), Date.now()).run();
+  console.log(`[Clues] sent batch ${batch.id}: ${queue.length} headlines in ${Object.keys(requests).length} requests (${jobs.length - queue.length} wait for the next run)`);
+  return queue.length;
+}
+
+/** Collects finished clue batches, then sends a new one. Called once per run. */
+export async function makeClues(client: Anthropic, db: D1Database) {
+  const collected = await collectBatches(client, db);
+  const sent = await sendBatch(client, db);
+  if (collected.made + collected.rejected > 0) console.log(`[Clues] collected: ${collected.made} clues saved, ${collected.rejected} rejected`);
+  return { ...collected, sent };
 }

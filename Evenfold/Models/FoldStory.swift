@@ -76,6 +76,10 @@ nonisolated struct FoldStory: Identifiable, Hashable, Codable {
     /// `nil` for Folds made on this iPhone.
     var europeCountries: Int? = nil
 
+    /// True once the server has looked for coverage abroad and found none (or it's home news).
+    /// `false` with `europeCountries == 0` means nobody has opened "How Europe sees it" on it yet.
+    var europeChecked: Bool? = nil
+
     /// True for a Fold made on Evenfold's server (rather than on this iPhone).
     var isFromServer: Bool { europeCountries != nil }
 

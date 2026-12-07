@@ -14,8 +14,14 @@ struct MoreHeadlinesSection: View {
     /// Opens an article in Safari Reader.
     let onOpen: (URL) -> Void
 
-    /// Closed at first, so it doesn't push "You're all caught up" far down.
-    @State private var isOpen = false
+    /// Closed at first, so it doesn't push "You're all caught up" far down (open for countries without Folds).
+    @State private var isOpen: Bool
+
+    init(headlines: [ServerHeadline], startsOpen: Bool = false, onOpen: @escaping (URL) -> Void) {
+        self.headlines = headlines
+        self.onOpen = onOpen
+        _isOpen = State(initialValue: startsOpen)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {

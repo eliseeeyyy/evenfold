@@ -252,6 +252,8 @@ struct HowEuropeSeesItView: View {
     private var coverageLine: String {
         switch model.phase {
         case .idle, .searching:
+            // The server is writing the view for the first time.
+            if model.isPreparing { return String(localized: "Preparing…") }
             return String(localized: "Searching outlets across Europe…")
         case .searchingTopic:
             return String(localized: "Not covered elsewhere yet. Looking at the wider topic…")

@@ -71,9 +71,13 @@ struct HowEuropeButton: View {
             if count > 0 {
                 return String(AttributedString(localized: "Covered in ^[\(count) country](inflect: true)").characters)
             }
-            return story.isInternational == true
+            guard story.isInternational == true else {
+                return String(localized: "Mostly a \(story.country.name) story")
+            }
+            // Not looked for yet: it's made the first time someone opens it.
+            return story.europeChecked == true
                 ? String(localized: "Not covered elsewhere yet")
-                : String(localized: "Mostly a \(story.country.name) story")
+                : String(localized: "See how other countries cover it")
         }
         guard let europeCheck else {
             return String(localized: "Checking European outlets…")

@@ -8,7 +8,12 @@
 //     GET  /v1/today?country=gb   → everything Today shows, in one answer (see `today` below)
 //     GET  /v1/folds?country=gb   → that country's Folds from the last 24 hours, newest first
 //     GET  /v1/folds/{id}         → one Fold
-//     GET  /v1/folds/{id}/europe  → its "How Europe sees it" view (only fetched when someone opens it)
+//     GET  /v1/folds/{id}/europe  → its "How Europe sees it" view, if it's been made
+//     POST /v1/folds/{id}/simple  → makes its "Explain Simply" version if needed (the first request makes
+//                                   it and saves it for everyone; later ones return the saved one)
+//     POST /v1/folds/{id}/europe  → the same for "How Europe sees it"
+//   These two can ask Claude, so they're also limited to 10 a minute per IP address, and count towards
+//   the daily Claude cap (503 when it's reached).
 //     GET  /v1/stories?country=gb → that country's stories, newest first (at most 100)
 //     GET  /v1/health             → the last collection, and today's Folds, Claude requests, tokens and cost
 //     POST /v1/admin/run          → runs the 15-minute job now (needs the admin key, for testing)
@@ -17,14 +22,14 @@
 // Every request needs the header "X-Evenfold-Key" (the APP_KEY secret), or it gets 401.
 // Each IP address can make at most 60 requests a minute, or it gets 429.
 // Answers are kept for 60 seconds, so many people opening the app at once don't each ask the database.
-import { DailyCapReached, describe, pricePerMillion, dailyRequestCap } from "./claude";
+import { DailyCapReached, costOf, describe, dailyRequestCap, type Tokens } from "./claude";
 import { makeClues } from "./clues";
-import { makeEuropeViews } from "./europe";
+import { embedNewHeadlines, europeViewIsFresh, makeEuropeViews } from "./europe";
 import { makeSimpleVersions } from "./simple";
 import { collect } from "./collect";
 import { countryCodes } from "./feeds";
 import { groupStories, type GroupStory } from "./group";
-import { foldCountries, makeFolds, pickDailyFolds, type FoldEnv } from "./make";
+import { foldCountries, foldedCountries, makeFolds, pickDailyFolds, type FoldEnv } from "./make";
 import { makeClient } from "./claude";
 import { mergeExistingDuplicates } from "./merge";
 import { ukDate } from "./time";
@@ -38,6 +43,8 @@ export interface Env extends FoldEnv {
   ADMIN_KEY?: string;
   /** Cloudflare's rate limiter (see wrangler.jsonc): 60 requests a minute per IP address. */
   RATE_LIMITER?: RateLimit;
+  /** A stricter one for requests that can ask Claude: 10 a minute per IP address. */
+  CLAUDE_LIMITER?: RateLimit;
 }
 
 /** How long an answer can be reused, in seconds. */
@@ -111,6 +118,8 @@ interface FoldRow {
 interface Extras {
   clues: Map<string, string>;
   europe: Map<string, number>;
+  /** Folds whose view was looked for and none was made (home news, or no coverage abroad). */
+  europeChecked: Set<string>;
 }
 
 /** The clues and Europe views for a country's Folds (one query each). */
@@ -122,13 +131,15 @@ async function extrasFor(db: D1Database, country: string): Promise<Extras> {
   const { results: views } = await db
     .prepare(
       `SELECT fold_id, view_json FROM europe_views JOIN folds ON folds.id = europe_views.fold_id
-       WHERE folds.country = ? AND europe_views.view_json IS NOT NULL`,
+       WHERE folds.country = ?`,
     )
     .bind(country)
-    .all<{ fold_id: string; view_json: string }>();
+    .all<{ fold_id: string; view_json: string | null }>();
+  const made = views.filter((row) => row.view_json !== null);
   return {
     clues: new Map(clues.map((row) => [row.link, row.clue])),
-    europe: new Map(views.map((row) => [row.fold_id, (JSON.parse(row.view_json) as { countries: unknown[] }).countries.length])),
+    europe: new Map(made.map((row) => [row.fold_id, (JSON.parse(row.view_json!) as { countries: unknown[] }).countries.length])),
+    europeChecked: new Set(views.filter((row) => row.view_json === null).map((row) => row.fold_id)),
   };
 }
 
@@ -138,6 +149,8 @@ async function extrasFor(db: D1Database, country: string): Promise<Extras> {
  * - sources[].clue: the "Guess the Side" clue for left-side and right-side outlets' headlines.
  * - europeCountries: how many countries its "How Europe sees it" view covers (0 = no view);
  *   the view itself is at /v1/folds/{id}/europe.
+ * - europeChecked: true if the view was looked for and there's none (home news, or no coverage
+ *   abroad); false with europeCountries 0 means nobody has opened it yet (POST makes it).
  */
 function foldJSON(row: FoldRow, dailyID: string | null, imageURL: string | null = null, extras?: Extras) {
   const fold = JSON.parse(row.fold_json);
@@ -161,6 +174,7 @@ function foldJSON(row: FoldRow, dailyID: string | null, imageURL: string | null 
     simple: simple && !simple.skipped ? simple : null,
     sources: (JSON.parse(row.sources) as Array<{ link: string }>).map((source) => ({ ...source, clue: extras?.clues.get(source.link) ?? null })),
     europeCountries: extras?.europe.get(row.id) ?? 0,
+    europeChecked: extras?.europeChecked.has(row.id) ?? false,
     outletCount: row.outlet_count,
     latestStoryAt: new Date(row.latest_story_at).toISOString(),
     imageURL,
@@ -232,13 +246,15 @@ function headlineJSON(story: GroupStory, outletCount: number) {
  */
 async function today(db: D1Database, country: string) {
   const now = Date.now();
+  // Countries without Folds (everyone but the UK and Ireland for now): all their stories are headlines.
+  const hasFolds = foldedCountries.includes(country);
   const dailyID = await dailyFoldID(db, country);
   const { results: rows } = await db
     .prepare(
       `SELECT * FROM folds WHERE country = ? AND status = 'ok' AND (latest_story_at >= ? OR id = ?)
        ORDER BY latest_story_at DESC`,
     )
-    .bind(country, now - 48 * hour, dailyID ?? "")
+    .bind(hasFolds ? country : "", now - 48 * hour, dailyID ?? "")
     .all<FoldRow & { story_ids: string }>();
 
   // The last 24 hours of the country's stories (not world news), with their photos and embeddings.
@@ -280,7 +296,7 @@ async function today(db: D1Database, country: string) {
     // Search-only feeds (often world news) never make a Today row on their own, like in the app.
     const shown = group.stories.filter((story) => story.kind !== "searchOnly");
     if (shown.length === 0) continue;
-    if (group.outlets.length >= 2 && now - group.latestAt < foldingSoonFor) {
+    if (hasFolds && group.outlets.length >= 2 && now - group.latestAt < foldingSoonFor) {
       const pick = [...shown].sort((a, b) => leanOrder.indexOf(a.lean) - leanOrder.indexOf(b.lean))[0];
       foldingSoon.push(headlineJSON(pick, group.outlets.length));
     } else {
@@ -290,6 +306,7 @@ async function today(db: D1Database, country: string) {
   const newestFirst = (a: { publishedAt: string }, b: { publishedAt: string }) => b.publishedAt.localeCompare(a.publishedAt);
   return {
     country,
+    hasFolds,
     generatedAt: new Date(now).toISOString(),
     dailyFold: folds.find((fold) => fold.isDaily) ?? null,
     folds,
@@ -344,13 +361,19 @@ async function health(db: D1Database) {
   const usage = await db
     .prepare("SELECT * FROM claude_usage WHERE day = ?")
     .bind(today)
-    .first<{ requests: number; input_tokens: number; output_tokens: number; folds_made: number; folds_failed: number }>();
-  const inputTokens = usage?.input_tokens ?? 0;
-  const outputTokens = usage?.output_tokens ?? 0;
+    .first<{ requests: number; input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number; folds_made: number; folds_failed: number }>();
+  const tokensOfRow = (row: { input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number } | null): Tokens => ({
+    input: row?.input_tokens ?? 0, output: row?.output_tokens ?? 0, cacheWrite: row?.cache_write_tokens ?? 0, cacheRead: row?.cache_read_tokens ?? 0,
+  });
+  const totals = tokensOfRow(usage);
   const { results: byKind } = await db
-    .prepare("SELECT kind, requests, input_tokens, output_tokens FROM claude_usage_by_kind WHERE day = ? ORDER BY kind")
+    .prepare("SELECT kind, requests, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens FROM claude_usage_by_kind WHERE day = ? ORDER BY kind")
     .bind(today)
-    .all<{ kind: string; requests: number; input_tokens: number; output_tokens: number }>();
+    .all<{ kind: string; requests: number; input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number }>();
+  // Clues go through the Batches API, at half price.
+  const priceFactor = (kind: string) => (kind === "clues" ? 0.5 : 1);
+  const cluesRow = byKind.find((row) => row.kind === "clues") ?? null;
+  const dollars = (value: number) => Math.round(value * 10_000) / 10_000;
   const { results: foldsPerCountry } = await db
     .prepare("SELECT country, COUNT(*) AS folds FROM folds WHERE status = 'ok' GROUP BY country ORDER BY country")
     .all<{ country: string; folds: number }>();
@@ -379,11 +402,12 @@ async function health(db: D1Database) {
       foldsSkipped: usage?.folds_failed ?? 0,
       claudeRequests: usage?.requests ?? 0,
       claudeRequestCap: dailyRequestCap,
-      inputTokens,
-      outputTokens,
-      totalTokens: inputTokens + outputTokens,
-      estimatedCostUSD:
-        Math.round(((inputTokens * pricePerMillion.input + outputTokens * pricePerMillion.output) / 1_000_000) * 10_000) / 10_000,
+      inputTokens: totals.input,
+      outputTokens: totals.output,
+      cachedTokensWritten: totals.cacheWrite,
+      cachedTokensRead: totals.cacheRead,
+      totalTokens: totals.input + totals.output + totals.cacheWrite + totals.cacheRead,
+      estimatedCostUSD: dollars(costOf(totals) - costOf(tokensOfRow(cluesRow)) / 2),
     },
     // Today's Claude use per kind of work: fold, simple (Explain Simply), clues (Guess the Side), europe.
     todayByKind: Object.fromEntries(
@@ -393,8 +417,9 @@ async function health(db: D1Database) {
           requests: row.requests,
           inputTokens: row.input_tokens,
           outputTokens: row.output_tokens,
-          estimatedCostUSD:
-            Math.round(((row.input_tokens * pricePerMillion.input + row.output_tokens * pricePerMillion.output) / 1_000_000) * 10_000) / 10_000,
+          cachedTokensWritten: row.cache_write_tokens,
+          cachedTokensRead: row.cache_read_tokens,
+          estimatedCostUSD: dollars(costOf(tokensOfRow(row), priceFactor(row.kind))),
         },
       ]),
     ),
@@ -414,17 +439,17 @@ async function runJob(env: Env) {
 }
 
 /**
- * After the Folds: Explain Simply versions, then Guess the Side clues, then How Europe sees it.
- * Folds come first, so when the day's Claude cap is reached, these are what waits until midnight.
+ * After the Folds: multilingual embeddings for new headlines from every country (so "How Europe sees
+ * it" can find coverage abroad when someone asks), then Guess the Side clues (through the Batches API).
+ * Explain Simply and How Europe sees it are made on demand (POST /v1/folds/{id}/simple and /europe).
  */
 async function makeExtras(env: Env) {
   const done: Record<string, unknown> = {};
   if (!env.ANTHROPIC_API_KEY) return done;
   const client = makeClient(env.ANTHROPIC_API_KEY);
   const steps: Array<[string, () => Promise<unknown>]> = [
-    ["simple", () => makeSimpleVersions(client, env.DB)],
+    ["embeddings", () => embedNewHeadlines(env)],
     ["clues", () => makeClues(client, env.DB)],
-    ["europe", () => makeEuropeViews(client, env)],
   ];
   for (const [name, step] of steps) {
     try {
@@ -442,9 +467,64 @@ async function makeExtras(env: Env) {
   return done;
 }
 
+// MARK: - On demand: Explain Simply and How Europe sees it
+
+/** Requests in progress in this server copy, by Fold, so two people asking at once share one Claude request. */
+const making = new Map<string, Promise<unknown>>();
+
+/** Runs `make` once per key at a time: a second request for the same thing waits for the first one. */
+async function once(key: string, make: () => Promise<unknown>): Promise<void> {
+  const running = making.get(key) ?? make().finally(() => making.delete(key));
+  making.set(key, running);
+  await running;
+}
+
+/** POST /v1/folds/{id}/simple: the saved simple version, or a new one (made, saved for everyone, returned). */
+async function simpleOnDemand(env: Env, id: string): Promise<Response> {
+  const read = () => env.DB.prepare("SELECT simple_json FROM folds WHERE id = ? AND status = 'ok'").bind(id).first<{ simple_json: string | null }>();
+  let row = await read();
+  if (!row) return error("Not found.", 404);
+  if (row.simple_json === null) {
+    await once(`simple:${id}`, () => makeSimpleVersions(makeClient(env.ANTHROPIC_API_KEY!), env.DB, id));
+    row = await read();
+  }
+  const simple = row?.simple_json ? JSON.parse(row.simple_json) : null;
+  if (!simple || simple.skipped) return error("A simple version couldn't be made for this Fold.", 422);
+  return json(JSON.stringify({ foldID: id, simple }));
+}
+
+/** The saved Europe view for a Fold, as the app gets it, or `null`. */
+async function savedEuropeView(db: D1Database, id: string) {
+  const row = await db
+    .prepare("SELECT view_json, updated_at FROM europe_views WHERE fold_id = ? AND view_json IS NOT NULL")
+    .bind(id)
+    .first<{ view_json: string; updated_at: number }>();
+  return row ? { foldID: id, updatedAt: new Date(row.updated_at).toISOString(), ...JSON.parse(row.view_json) } : null;
+}
+
+/**
+ * POST /v1/folds/{id}/europe: the saved view, or a new one. A saved view older than 3 hours is returned
+ * straight away and checked for new countries in the background. 404 means there's no view to make
+ * (home news, or no coverage abroad yet).
+ */
+async function europeOnDemand(env: Env, ctx: ExecutionContext, id: string): Promise<Response> {
+  const exists = await env.DB.prepare("SELECT 1 FROM folds WHERE id = ? AND status = 'ok'").bind(id).first();
+  if (!exists) return error("Not found.", 404);
+  const make = () => once(`europe:${id}`, () => makeEuropeViews(makeClient(env.ANTHROPIC_API_KEY!), env, id));
+  const fresh = await europeViewIsFresh(env.DB, id);
+  const saved = await savedEuropeView(env.DB, id);
+  if (saved) {
+    if (!fresh) ctx.waitUntil(make().catch((caught) => console.error("[Europe] background check failed:", describe(caught))));
+    return json(JSON.stringify(saved));
+  }
+  if (!fresh) await make();
+  const made = await savedEuropeView(env.DB, id);
+  return made ? json(JSON.stringify(made)) : error("Not covered elsewhere yet.", 404);
+}
+
 export default {
   /** Answers web requests from the app (and from your Terminal). */
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     // At most 60 requests a minute from one IP address.
@@ -472,9 +552,26 @@ export default {
         return json(JSON.stringify({ merges }, null, 2));
       }
 
-      if (request.method !== "GET") return error("Only GET requests are supported.", 405);
       // Everything else needs the app's key.
       if (!hasKey(request, "X-Evenfold-Key", env.APP_KEY)) return error("Missing or wrong X-Evenfold-Key.", 401);
+
+      // Made on demand: these can ask Claude, so they have a stricter limit and count towards the daily cap.
+      const onDemand = url.pathname.match(/^\/v1\/folds\/([\w-]+)\/(simple|europe)$/);
+      if (onDemand && request.method === "POST") {
+        if (env.CLAUDE_LIMITER) {
+          const { success } = await env.CLAUDE_LIMITER.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unknown" });
+          if (!success) return error("Too many requests. Please wait a minute.", 429);
+        }
+        if (!env.ANTHROPIC_API_KEY) return error("The server isn't set up to make this.", 503);
+        try {
+          return onDemand[2] === "simple" ? await simpleOnDemand(env, onDemand[1]) : await europeOnDemand(env, ctx, onDemand[1]);
+        } catch (caught) {
+          if (caught instanceof DailyCapReached) return error("Evenfold is busy right now. Please try again later.", 503);
+          throw caught;
+        }
+      }
+
+      if (request.method !== "GET") return error("Only GET requests are supported.", 405);
 
       if (url.pathname === "/v1/today") {
         const country = (url.searchParams.get("country") ?? "").toLowerCase();

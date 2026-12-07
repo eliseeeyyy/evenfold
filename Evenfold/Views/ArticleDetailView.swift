@@ -494,28 +494,36 @@ struct ArticleDetailView: View {
 
 /// The story in plain words, written on-device by Apple Intelligence.
 /// "Explain Simply". For a server Fold: its simple version (In short, facts and sides rewritten for a
-/// 15-year-old), or "Preparing simple version…" until the server has made it. Otherwise (offline, or a
-/// Fold made on this iPhone): the on-device plain-words summary, as before.
+/// 15-year-old). If it hasn't been made yet, the sheet asks the server to make it (a few seconds),
+/// shows "Preparing simple version…" meanwhile, and shows it as soon as it arrives. Otherwise (offline,
+/// or a Fold made on this iPhone): the on-device plain-words summary, as before.
 private struct ExplainSimplySheet: View {
     let article: Article
     let story: FoldStory?
     let summaryModel: ArticleSummaryViewModel
     @Environment(\.dismiss) private var dismiss
-    /// The newest copy of the Fold, in case its simple version arrived since the page opened.
-    @State private var fresh: FoldStory?
+    /// The simple version the server just made (when the Fold didn't have one yet).
+    @State private var made: SimpleFold?
+    /// True if the server couldn't make it right now (e.g. busy).
+    @State private var couldNotMake = false
 
-    private var shown: FoldStory? { fresh ?? story }
+    private var simple: SimpleFold? { made ?? story?.simple }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: EvenfoldTheme.gapMedium) {
-                    if let simple = shown?.simple {
+                    if let simple {
                         SimpleFoldText(simple: simple)
                         Text("Written simply by Evenfold's AI · Check sources")
                             .font(EvenfoldTheme.Fonts.note)
                             .foregroundStyle(EvenfoldTheme.textTertiary)
-                    } else if let shown, shown.isFromServer, ServerFolds.shared.isUsable {
+                    } else if couldNotMake {
+                        Label("Couldn't prepare a simple version right now. Please try again later.", systemImage: "info.circle")
+                            .font(EvenfoldTheme.Fonts.meta)
+                            .foregroundStyle(EvenfoldTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let story, story.isFromServer, ServerFolds.shared.isUsable {
                         HStack(spacing: EvenfoldTheme.gapSmall) {
                             ProgressView()
                             Text("Preparing simple version…")
@@ -539,11 +547,14 @@ private struct ExplainSimplySheet: View {
                     }
                 }
             }
-            // Not ready when the page opened? Check the server again (it makes them every 15 minutes).
+            // No simple version yet: ask the server to make it (it's then saved for everyone).
             .task {
-                guard let story, story.isFromServer, story.simple == nil else { return }
-                await ServerFolds.shared.loadToday(story.country.code, force: false)
-                fresh = ServerFolds.shared.story(foldID: story.id)
+                guard let story, story.isFromServer, story.simple == nil, ServerFolds.shared.isUsable else { return }
+                if let simple = await ServerFolds.shared.simpleVersion(foldID: story.id) {
+                    withAnimation(EvenfoldTheme.Motion.standard) { made = simple }
+                } else {
+                    couldNotMake = true
+                }
             }
         }
         .presentationDetents([.medium, .large])

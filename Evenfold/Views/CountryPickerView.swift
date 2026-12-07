@@ -91,6 +91,12 @@ struct CountryList: View {
                     Text(country.name)
                         .foregroundStyle(EvenfoldTheme.textPrimary)
                     Spacer()
+                    // News, but no Folds yet (only the UK and Ireland have Folds for now).
+                    if !ServerFolds.foldedCountries.contains(country.code) {
+                        Text("Folds coming soon")
+                            .font(EvenfoldTheme.Fonts.meta)
+                            .foregroundStyle(EvenfoldTheme.textTertiary)
+                    }
                     // Checkmark next to the current country.
                     if country.code == selectedCode {
                         Image(systemName: "checkmark")

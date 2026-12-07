@@ -37,6 +37,12 @@
       "name": "RATE_LIMITER",
       "namespace_id": "1001",
       "simple": { "limit": 60, "period": 60 }
+    },
+    // A stricter limit for the requests that can ask Claude (POST /v1/folds/{id}/simple and /europe).
+    {
+      "name": "CLAUDE_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 10, "period": 60 }
     }
   ],
 

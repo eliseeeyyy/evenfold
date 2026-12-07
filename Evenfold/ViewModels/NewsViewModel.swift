@@ -186,6 +186,7 @@ final class NewsViewModel {
         }
         moreHeadlines = []
         foldingSoonIDs = []
+        hasFolds = true
 
         // Today's pick from the last 30 minutes, if there is one: shown straight away.
         let savedPick = topic == .all ? Self.savedPicks.value(for: countryCode) : nil
@@ -251,6 +252,8 @@ final class NewsViewModel {
     private(set) var moreHeadlines: [ServerHeadline] = []
     /// Stories about to be folded (2+ outlets, under 30 minutes old). Their rows say "Folding soon".
     private(set) var foldingSoonIDs: Set<String> = []
+    /// False for countries without Folds yet: Today shows their headlines only, with "Folds coming soon".
+    private(set) var hasFolds = true
     /// A new answer from the server, waiting behind the "3 new" badge.
     private var waitingToday: TodayAnswer?
 
@@ -309,7 +312,9 @@ final class NewsViewModel {
         outletCounts = folded.mapValues(\.sources.count)
         dailyArticleID = today.dailyFold?.rowID
         isPickingDailyFold = false
-        state = list.isEmpty ? .empty : .loaded(list)
+        hasFolds = today.hasFolds ?? true
+        // A country without Folds still has its headlines to show.
+        state = list.isEmpty && moreHeadlines.isEmpty ? .empty : .loaded(list)
         updateWidgetSnapshot()
     }
 

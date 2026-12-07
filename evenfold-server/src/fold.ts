@@ -12,7 +12,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { appearsIn, cleanDescription, copiedRun, factProblem, sentenceProblem } from "./check";
-import { ask, model } from "./claude";
+import { ask, cachedSystem, model } from "./claude";
 import { keywords, type StoryGroup } from "./group";
 
 // MARK: - The shape Claude answers in (the same fields as the app's Fold)
@@ -229,7 +229,7 @@ export async function makeFold(
         // Haiku 5.5 thinks before answering. "medium" was clearly more accurate than "low" in testing
         // (fewer failed checks, no off-topic facts), for about 30% more per Fold.
         output_config: { effort: "medium", format: zodOutputFormat(FoldAnswer) },
-        system: instructions,
+        system: cachedSystem(instructions),
         messages: [{ role: "user", content }],
       },
       `${label} · round ${round}`,
