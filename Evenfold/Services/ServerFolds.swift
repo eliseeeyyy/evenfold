@@ -8,24 +8,24 @@ nonisolated func serverLog(_ message: @autoclosure () -> String) {
     #endif
 }
 
-/// The Folds made by Evenfold's server (Claude Haiku), for each country.
+/// Everything Today shows, from Evenfold's server (GET /v1/today?country=gb):
+/// the Daily Fold, every Fold from the last 48 hours, stories about to be folded, and plain headlines.
 ///
 /// How it gets them:
-/// 1. Saved Folds from the last download (on disk) are shown straight away.
-/// 2. If they're older than 15 minutes, new ones are downloaded in the background:
-///    GET /v1/folds?country=gb, with the app's key in the "X-Evenfold-Key" header.
-/// 3. If the server can't be reached, `isOffline` turns on. The app then keeps showing the
-///    saved Folds and folds stories on this iPhone instead (see `ServerFoldService`).
+/// 1. The answer saved last time (on disk) is shown straight away.
+/// 2. A new answer is always asked for, with the app's key in the "X-Evenfold-Key" header.
+/// 3. If that fails, `isOffline` turns on at once, and Today shows a small "Offline — showing saved
+///    Folds" note. The app keeps showing the saved answer, and folds stories on this iPhone instead
+///    (see `ServerFoldService`).
 ///
-/// Each Fold lists its outlets' articles, so a headline on Today is matched to its Fold by link.
+/// Each Fold lists its outlets' articles, so any headline can be matched to its Fold by link.
 @Observable
 final class ServerFolds {
 
-    /// The one shared store, used by `ServerFoldService` and Today.
+    /// The one shared store, used by Today and `ServerFoldService`.
     static let shared = ServerFolds()
 
     /// True when the last try to reach the server failed (no internet, or a server error).
-    /// Today then shows a small "Offline — showing saved Folds" note.
     private(set) var isOffline = false
 
     /// True when the server's address and key are in Secrets.plist.
@@ -34,60 +34,49 @@ final class ServerFolds {
     /// True when the server's Folds are the ones to use (set up and reachable).
     var isUsable: Bool { isConfigured && !isOffline }
 
-    /// Each country's Folds as the server sent them, newest first.
-    private var foldsByCountry: [String: [ServerFold]] = [:]
-    /// Every Fold by each of its outlets' article links, to find a headline's Fold.
-    private var storiesByLink: [String: FoldStory] = [:]
+    /// Each country's Today, as the server last sent it (or as it was saved on disk).
+    private var todays: [String: TodayAnswer] = [:]
+    /// Every Fold by its row's ID ("fold-…") and by each of its outlets' article links.
+    private var storiesByKey: [String: FoldStory] = [:]
     /// Downloads in progress, by country, so the same country is never downloaded twice at once.
-    private var downloads: [String: Task<Void, Never>] = [:]
+    private var downloads: [String: Task<Bool, Never>] = [:]
+    /// When each country's Today last downloaded, so pages opened right after don't ask again.
+    private var lastDownload: [String: Date] = [:]
 
-    /// The last download for each country, kept on disk. Fresh for 15 minutes; older ones
-    /// (up to a day) are still shown while new ones download, or when offline.
-    private let cache = ResultCache<[ServerFold]>(name: "server-folds-v1", maxAge: 15 * 60)
+    /// The last answer for each country, kept on disk for up to a day (shown when offline).
+    private let cache = ResultCache<TodayAnswer>(name: "server-today-v1", maxAge: 15 * 60)
 
     // MARK: - Reading
 
-    /// The server's Fold for this headline, if it has one.
+    /// The country's Today: the last answer from the server, or the one saved on disk.
+    func today(for countryCode: String) -> TodayAnswer? {
+        if todays[countryCode] == nil, let saved = cache.savedValue(for: countryCode) {
+            use(saved.value, for: countryCode)
+            serverLog("\(countryCode): saved Today shown from disk (\(saved.value.folds.count) Folds)")
+        }
+        return todays[countryCode]
+    }
+
+    /// The server's Fold for this headline (by its row's ID, or by its link), if it has one.
     func story(for article: Article) -> FoldStory? {
-        storiesByLink[Self.linkKey(article.articleURL)]
-    }
-
-    /// The country's Daily Fold from the server, and the link of its first outlet's article.
-    func dailyFold(for countryCode: String) -> (story: FoldStory, fold: ServerFold)? {
-        guard let fold = foldsByCountry[countryCode]?.first(where: \.isDaily) else { return nil }
-        return (fold.story, fold)
-    }
-
-    /// True if any of the Fold's outlets' articles is this headline.
-    func fold(_ fold: ServerFold, covers article: Article) -> Bool {
-        fold.sources.contains { Self.linkKey($0.link) == Self.linkKey(article.articleURL.absoluteString) }
+        storiesByKey[article.id] ?? storiesByKey[Self.linkKey(article.articleURL.absoluteString)]
     }
 
     // MARK: - Loading
 
-    /// Makes sure the country's Folds are here: saved ones straight away, then new ones from the
-    /// server if the saved ones are older than 15 minutes. Safe to call often.
-    func load(_ countryCode: String) async {
-        guard isConfigured else { return }
-
-        // 1. Saved Folds first, so Today can show them at once.
-        let saved = cache.savedValue(for: countryCode)
-        if foldsByCountry[countryCode] == nil, let saved {
-            use(saved.value, for: countryCode)
-            serverLog("\(countryCode): \(saved.value.count) saved Folds shown from disk (\(saved.isFresh ? "fresh" : "older than 15 min"))")
-        }
-        // Fresh enough, and the server worked last time: nothing to download.
-        if let saved, saved.isFresh, !isOffline { return }
-
-        // 2. New Folds from the server (one download per country at a time).
-        if let running = downloads[countryCode] {
-            await running.value
-            return
-        }
+    /// Asks the server for the country's Today. Returns true if it answered.
+    /// - Parameter force: false lets pages opened within a minute of the last download skip it
+    ///   (the server only changes its answer once a minute anyway). Today itself always asks.
+    @discardableResult
+    func loadToday(_ countryCode: String, force: Bool = true) async -> Bool {
+        guard isConfigured else { return false }
+        if !force, let last = lastDownload[countryCode], Date.now.timeIntervalSince(last) < 60 { return true }
+        if let running = downloads[countryCode] { return await running.value }
         let download = Task { await self.download(countryCode) }
         downloads[countryCode] = download
-        await download.value
+        let worked = await download.value
         downloads[countryCode] = nil
+        return worked
     }
 
     /// One Fold by its ID (GET /v1/folds/{id}), e.g. for a link to a Fold. `nil` if it can't be loaded.
@@ -96,20 +85,23 @@ final class ServerFolds {
         return fold.story
     }
 
-    /// Downloads the country's Folds and saves them. On failure, keeps whatever was shown and goes offline.
-    private func download(_ countryCode: String) async {
+    /// Downloads the country's Today and saves it. On failure, keeps whatever was shown and goes offline.
+    private func download(_ countryCode: String) async -> Bool {
         let start = ContinuousClock.now
         do {
-            let answer: FoldList = try await request("/v1/folds", query: [URLQueryItem(name: "country", value: countryCode)])
-            use(answer.folds, for: countryCode)
-            cache.save(answer.folds, for: countryCode)
+            let answer: TodayAnswer = try await request("/v1/today", query: [URLQueryItem(name: "country", value: countryCode)])
+            use(answer, for: countryCode)
+            cache.save(answer, for: countryCode)
+            lastDownload[countryCode] = .now
             isOffline = false
-            serverLog("\(countryCode): \(answer.folds.count) Folds from the server in \(start.duration(to: .now).formatted(.units(allowed: [.seconds, .milliseconds], width: .narrow)))")
+            serverLog("\(countryCode): Today from the server in \(start.duration(to: .now).formatted(.units(allowed: [.seconds, .milliseconds], width: .narrow))): \(answer.folds.count) Folds, \(answer.foldingSoon.count) folding soon, \(answer.moreHeadlines.count) more headlines")
+            return true
         } catch is CancellationError {
-            // Left the screen: nothing to do.
+            return false
         } catch {
             isOffline = true
-            serverLog("\(countryCode): server unreachable (\(error.localizedDescription)); using saved Folds and on-device Folds")
+            serverLog("\(countryCode): server unreachable (\(error.localizedDescription)); showing saved Folds, folding on this iPhone")
+            return false
         }
     }
 
@@ -126,16 +118,18 @@ final class ServerFolds {
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 
-    /// Shows these Folds for the country and indexes them by their articles' links.
-    private func use(_ folds: [ServerFold], for countryCode: String) {
+    /// Keeps this answer for the country and indexes its Folds by row ID and by their articles' links.
+    private func use(_ answer: TodayAnswer, for countryCode: String) {
         // Forget the country's old Folds first, so a Fold the server dropped doesn't linger.
-        for old in foldsByCountry[countryCode] ?? [] {
-            for source in old.sources { storiesByLink[Self.linkKey(source.link)] = nil }
+        for old in todays[countryCode]?.folds ?? [] {
+            storiesByKey[old.rowID] = nil
+            for source in old.sources { storiesByKey[Self.linkKey(source.link)] = nil }
         }
-        foldsByCountry[countryCode] = folds
-        for fold in folds {
+        todays[countryCode] = answer
+        for fold in answer.folds {
             let story = fold.story
-            for source in fold.sources { storiesByLink[Self.linkKey(source.link)] = story }
+            storiesByKey[fold.rowID] = story
+            for source in fold.sources { storiesByKey[Self.linkKey(source.link)] = story }
         }
     }
 
@@ -145,18 +139,46 @@ final class ServerFolds {
         while key.hasSuffix("/") { key.removeLast() }
         return key
     }
+}
 
-    private static func linkKey(_ url: URL) -> String {
-        linkKey(url.absoluteString)
+/// The answer to GET /v1/today?country=gb (see evenfold-server/src/index.ts, `today`).
+nonisolated struct TodayAnswer: Codable, Sendable {
+    /// Today's Daily Fold (also in `folds`), or `nil` before it's picked.
+    let dailyFold: ServerFold?
+    /// Every Fold from the last 48 hours, newest first.
+    let folds: [ServerFold]
+    /// Stories with 2+ outlets from the last 30 minutes, about to be folded.
+    let foldingSoon: [ServerHeadline]
+    /// Stories that won't get a Fold (single-outlet stories, or ones that couldn't be folded).
+    let moreHeadlines: [ServerHeadline]
+}
+
+/// A story without a Fold: one outlet's headline, with its link and time.
+nonisolated struct ServerHeadline: Codable, Sendable, Hashable, Identifiable {
+    let outlet: String
+    let lean: String
+    let headline: String
+    let link: String
+    let publishedAt: String
+    /// How many outlets cover the story (1 for most "More headlines").
+    let outletCount: Int
+
+    var id: String { link }
+
+    /// When the outlet published it.
+    var date: Date? { ServerFold.date(publishedAt) }
+
+    /// The story as a row on Today. Its ID is its link (the same as the app's own feeds).
+    var article: Article? {
+        guard let url = URL(string: link) else { return nil }
+        return Article(
+            id: link, title: headline, summary: nil, sourceName: outlet, publishedAt: date,
+            imageURL: nil, articleURL: url, countryCode: nil
+        )
     }
 }
 
 // MARK: - The server's JSON
-
-/// The answer to GET /v1/folds?country=gb.
-nonisolated struct FoldList: Codable {
-    let folds: [ServerFold]
-}
 
 /// One Fold as the server sends it (see evenfold-server/src/index.ts, `foldJSON`).
 nonisolated struct ServerFold: Codable, Sendable {
@@ -197,6 +219,12 @@ nonisolated struct ServerFold: Codable, Sendable {
     let isInternational: Bool
     let sources: [Outlet]
     let latestStoryAt: String
+    /// A photo from one of the Fold's articles (only in /v1/today answers).
+    var imageURL: String? = nil
+
+    /// The ID of this Fold's row on Today. Stays the same when the Fold is remade with more outlets,
+    /// so read, saved and hidden marks stay on it.
+    var rowID: String { "fold-" + id }
 
     /// The Fold as the app's screens use it. Side A is the left-leaning outlets, Side B the right-leaning ones.
     var story: FoldStory {
@@ -226,17 +254,17 @@ nonisolated struct ServerFold: Codable, Sendable {
         )
     }
 
-    /// A headline for Today made from this Fold (its first outlet's article), for when that article
-    /// isn't in the phone's own list. Its link matches the Fold, so it opens this Fold.
+    /// This Fold as a row on Today: the neutral headline, its newest time, its photo,
+    /// and its first outlet's article (for "Read Full Article").
     var article: Article? {
         guard let first = sources.first, let url = URL(string: first.link) else { return nil }
         return Article(
-            id: url.absoluteString,
-            title: first.title,
+            id: rowID,
+            title: neutralHeadline,
             summary: inShort,
             sourceName: first.outlet,
-            publishedAt: Self.date(first.publishedAt),
-            imageURL: nil,
+            publishedAt: Self.date(latestStoryAt),
+            imageURL: imageURL.flatMap(URL.init(string:)),
             articleURL: url,
             countryCode: country,
             category: category,
@@ -245,7 +273,7 @@ nonisolated struct ServerFold: Codable, Sendable {
     }
 
     /// The server's dates look like "2026-12-06T13:43:12.000Z".
-    private static func date(_ text: String) -> Date? {
+    static func date(_ text: String) -> Date? {
         try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     }
 }

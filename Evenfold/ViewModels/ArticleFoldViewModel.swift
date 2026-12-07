@@ -49,7 +49,7 @@ final class ArticleFoldViewModel {
 
             // Normal, expected outcomes: say why in plain words, with no red debug text.
             switch error as? FoldError {
-            case .notEnoughCoverage, .unavailable, .foldingSoon:
+            case .notEnoughCoverage, .unavailable, .foldingSoon, .noFold:
                 canRetry = false
             default:
                 canRetry = true

@@ -43,6 +43,8 @@ struct NewsView: View {
     @State private var toastTimer: Task<Void, Never>?
     /// A topic to offer muting ("Show fewer Sport stories?"), after 3 hidden stories from it in 7 days.
     @State private var muteSuggestion: String?
+    /// A "More headlines" article open in Safari Reader.
+    @State private var readerLink: ReaderLink?
 
     /// Marks the top of the list, to scroll back up when the new stories are shown.
     private static let topID = "today-top"
@@ -166,6 +168,10 @@ struct NewsView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .evenfoldSheet()
+        }
+        .fullScreenCover(item: $readerLink) { link in
+            SafariView(url: link.url)
+                .ignoresSafeArea()
         }
     }
 
@@ -422,6 +428,13 @@ struct NewsView: View {
             }
         }
 
+        // Stories without a Fold (mostly covered by a single outlet), folded away at the bottom.
+        if !viewModel.moreHeadlines.isEmpty {
+            MoreHeadlinesSection(headlines: viewModel.moreHeadlines) { link in
+                readerLink = ReaderLink(url: link)
+            }
+        }
+
         Text("You're all caught up. Pull down for the latest stories.")
             .font(EvenfoldTheme.Fonts.note)
             .foregroundStyle(EvenfoldTheme.textTertiary)
@@ -444,7 +457,8 @@ struct NewsView: View {
                 publishedAt: article.publishedAt,
                 isTimeEstimated: article.isTimeEstimated == true,
                 isDimmed: isDimmed,
-                isRead: readIDs.contains(article.id)
+                isRead: readIDs.contains(article.id),
+                isFoldingSoon: viewModel.isFoldingSoon(article)
             )
             .matchedTransitionSource(id: article.id, in: storyTransition)
         }

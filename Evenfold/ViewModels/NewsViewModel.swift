@@ -96,11 +96,17 @@ final class NewsViewModel {
     func checkForNewStories() async {
         guard case .loaded(let shown) = state, let countryCode = shownCountryCode else { return }
         let topic = shownTopic
-        // New Folds from the server too (downloaded only if the saved ones are older than 15 minutes).
-        await ServerFolds.shared.load(countryCode)
-        if countryCode == shownCountryCode {
-            refreshFoldedStories()
-            applyServerDailyFold(countryCode)
+        // Today from the server: count the new Folds, and wait for a tap on "3 new" to show them.
+        if ServerFolds.shared.isConfigured {
+            guard await ServerFolds.shared.loadToday(countryCode), countryCode == shownCountryCode, topic == shownTopic,
+                  let today = ServerFolds.shared.today(for: countryCode) else { return }
+            let shownIDs = Set(shown.map(\.id))
+            let newIDs = today.folds.map(\.rowID).filter { !shownIDs.contains($0) }
+            newsLog("\(countryCode): check for new Folds found \(newIDs.count)")
+            guard !newIDs.isEmpty else { return }
+            waitingToday = today
+            newStoryIDs = newIDs
+            return
         }
         guard let latest = try? await service.fetchTopHeadlines(
             for: Country.with(code: countryCode), topic: topic, refresh: true, onUpdate: { _ in }
@@ -117,6 +123,12 @@ final class NewsViewModel {
     /// Puts the waiting new stories on screen (after a tap on "3 new") and hides the badge.
     /// The Daily Fold stays the same while it's still in the list.
     func showNewStories() async {
+        if let today = waitingToday {
+            waitingToday = nil
+            newStoryIDs = []
+            show(today, topic: shownTopic)
+            return
+        }
         guard let latest = waitingArticles, let countryCode = shownCountryCode else { return }
         waitingArticles = nil
         newStoryIDs = []
@@ -158,6 +170,7 @@ final class NewsViewModel {
         loadedKey = nil
         // A fresh load replaces anything waiting behind the "3 new" badge.
         waitingArticles = nil
+        waitingToday = nil
         newStoryIDs = []
         shownCountryCode = countryCode
         shownTopic = topic
@@ -166,20 +179,20 @@ final class NewsViewModel {
             state = .loading
         }
 
+        // Today comes from the server. The phone's own feeds (below) are only a backup for when
+        // there's no server answer at all: not set up, or offline with nothing saved.
+        if ServerFolds.shared.isConfigured, await loadFromServer(countryCode: countryCode, topic: topic, start: start) {
+            return
+        }
+        moreHeadlines = []
+        foldingSoonIDs = []
+
         // Today's pick from the last 30 minutes, if there is one: shown straight away.
         let savedPick = topic == .all ? Self.savedPicks.value(for: countryCode) : nil
         dailyArticleID = savedPick?.articleID
         neutralTitles = savedPick?.neutralTitles ?? neutralTitles
         bothSidesIDs = Set(savedPick?.bothSides ?? Array(bothSidesIDs))
         isPickingDailyFold = topic == .all && savedPick == nil
-
-        // The server's Folds load alongside the headlines: saved ones at once, new ones in the background.
-        Task {
-            await ServerFolds.shared.load(countryCode)
-            guard countryCode == self.shownCountryCode else { return }
-            self.refreshFoldedStories()
-            self.applyServerDailyFold(countryCode)
-        }
 
         do {
             let country = Country.with(code: countryCode)
@@ -229,6 +242,89 @@ final class NewsViewModel {
         } catch {
             state = .error(String(localized: "Couldn't load news. Try again."))
             isPickingDailyFold = false
+        }
+    }
+
+    // MARK: - Today from the server
+
+    /// Stories with no Fold, for the collapsed "More headlines" section at the bottom of Today.
+    private(set) var moreHeadlines: [ServerHeadline] = []
+    /// Stories about to be folded (2+ outlets, under 30 minutes old). Their rows say "Folding soon".
+    private(set) var foldingSoonIDs: Set<String> = []
+    /// A new answer from the server, waiting behind the "3 new" badge.
+    private var waitingToday: TodayAnswer?
+
+    /// How long a story with 2+ outlets says "Folding soon": the server folds it in its next run.
+    static let foldingSoonFor: TimeInterval = 30 * 60
+
+    /// True if this story's row should say "Folding soon": it's about to be folded and under 30 minutes old.
+    func isFoldingSoon(_ article: Article, now: Date = .now) -> Bool {
+        foldingSoonIDs.contains(article.id) && (article.publishedAt ?? .distantPast) > now.addingTimeInterval(-Self.foldingSoonFor)
+    }
+
+    /// Shows Today from the server: the saved answer straight away, then the new one.
+    /// Returns false only when there's nothing to show at all (no saved answer and no server answer).
+    private func loadFromServer(countryCode: String, topic: Topic, start: ContinuousClock.Instant) async -> Bool {
+        let server = ServerFolds.shared
+        if let saved = server.today(for: countryCode) {
+            show(saved, topic: topic)
+            newsLog("\(countryCode): saved Today on screen after \(secondsSince(start))")
+        }
+        await server.loadToday(countryCode)
+        // Switched country or topic meanwhile: that load shows its own answer.
+        guard countryCode == shownCountryCode, topic == shownTopic else { return true }
+        guard let today = server.today(for: countryCode) else { return false }
+        show(today, topic: topic)
+        loadedKey = Self.key(countryCode, topic)
+        return true
+    }
+
+    /// Puts the server's answer on screen: one row per Fold (newest first, for the time sections),
+    /// the stories folding soon, the Daily Fold at the top, and "More headlines" for the rest.
+    private func show(_ today: TodayAnswer, topic: Topic) {
+        let now = Date.now
+        var list: [Article] = []
+        var folded: [String: FoldStory] = [:]
+        for fold in today.folds where Self.fold(fold, matches: topic) {
+            guard let article = fold.article else { continue }
+            list.append(article)
+            folded[article.id] = fold.story
+        }
+        // "Folding soon" only while under 30 minutes old; after that the story joins "More headlines".
+        let isRecent = { (headline: ServerHeadline) in (headline.date ?? .distantPast) > now.addingTimeInterval(-Self.foldingSoonFor) }
+        let soon = today.foldingSoon.filter(isRecent)
+        let late = today.foldingSoon.filter { !isRecent($0) }
+        // Topics are only known once a story is folded, so these show under "All" only.
+        if topic == .all {
+            list += soon.compactMap(\.article)
+            moreHeadlines = (late + today.moreHeadlines).sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        } else {
+            moreHeadlines = []
+        }
+        foldingSoonIDs = Set(soon.map(\.link))
+        list.sort { ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast) }
+
+        foldedStories = folded
+        bothSidesIDs = Set(folded.filter { $0.value.hasBothSides }.map(\.key))
+        outletCounts = folded.mapValues(\.sources.count)
+        dailyArticleID = today.dailyFold?.rowID
+        isPickingDailyFold = false
+        state = list.isEmpty ? .empty : .loaded(list)
+        updateWidgetSnapshot()
+    }
+
+    /// True if the Fold belongs under this topic chip (by the category the server gave it).
+    private static func fold(_ fold: ServerFold, matches topic: Topic) -> Bool {
+        switch topic {
+        case .all: true
+        case .politics: fold.category == "Politics"
+        case .business: fold.category == "Economy"
+        case .technology: fold.category == "Technology"
+        case .science: ["Technology", "Health", "Climate"].contains(fold.category)
+        case .health: fold.category == "Health"
+        case .environment: fold.category == "Climate"
+        case .sports: fold.category == "Sport"
+        case .world: fold.isInternational || fold.category == "World"
         }
     }
 
@@ -298,46 +394,16 @@ final class NewsViewModel {
 
         // Keep the saved pick if it's still in the list; otherwise use the new one.
         let kept = articles.first { $0.id == dailyArticleID }
-        var pick = kept ?? result.choice?.article
+        let pick = kept ?? result.choice?.article
         dailyArticleID = pick?.id
         if let choice = result.choice, kept == nil {
             newsLog("Daily Fold for \(country.code): \"\(choice.article.title)\" · \(choice.outlets.count) outlets\(choice.coversAllSides ? ", all sides" : "") \(choice.outlets)")
-        }
-        // The server's Daily Fold wins whenever there is one (the pick above is the offline backup).
-        if let serverPick = applyServerDailyFold(country.code) {
-            pick = serverPick
         }
         updateWidgetSnapshot()
         if let pick, hasFullPool {
             Self.savedPicks.save(SavedPick(articleID: pick.id, neutralTitles: result.neutralTitles, bothSides: Array(result.bothSides)), for: country.code)
         }
         return pick.map { pick in withNeutralTitles([pick])[0] }
-    }
-
-    /// Puts the server's Daily Fold at the top of Today, if the server picked one for this country.
-    /// If none of its outlets' articles is in the list, a headline made from the Fold is added.
-    /// Returns the Daily Fold's headline, or `nil` if the server has none (then the phone's pick stays).
-    @discardableResult
-    private func applyServerDailyFold(_ countryCode: String) -> Article? {
-        guard shownTopic == .all, case .loaded(var list) = state,
-              let daily = ServerFolds.shared.dailyFold(for: countryCode) else { return nil }
-        let article: Article
-        if let match = list.first(where: { ServerFolds.shared.fold(daily.fold, covers: $0) }) {
-            article = match
-        } else if let made = daily.fold.article {
-            article = made
-            list.insert(made, at: 0)
-            state = .loaded(list)
-        } else {
-            return nil
-        }
-        if dailyArticleID != article.id {
-            serverLog("\(countryCode): Daily Fold from the server: \"\(daily.story.headline)\"")
-        }
-        dailyArticleID = article.id
-        isPickingDailyFold = false
-        refreshFoldedStories()
-        return article
     }
 
     /// Looks up which stories on screen already have a saved Fold

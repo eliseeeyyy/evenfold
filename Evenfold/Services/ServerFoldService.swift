@@ -2,8 +2,8 @@ import Foundation
 
 /// Folds from Evenfold's server, with the on-device Folds as a backup.
 ///
-/// - Online: every Fold comes from the server (`ServerFolds`). A headline the server hasn't
-///   folded yet shows "Folding soon"; the phone never writes one itself.
+/// - Online: every Fold comes from the server (`ServerFolds`). A story the server is about to fold
+///   (2+ outlets, under 30 minutes old) shows "Folding soon"; the phone never writes one itself.
 /// - Offline (or the server answers with an error): the app keeps showing the server Folds it saved,
 ///   plus the Folds this iPhone made before, and folds new stories with Apple Intelligence as before.
 ///
@@ -45,14 +45,17 @@ struct ServerFoldService: FoldService {
         in country: Country,
         onPartial: (@MainActor @Sendable (FoldPreview) -> Void)?
     ) async throws -> FoldStory {
-        await server.load(country.code)
+        // The saved answer first, then a new one (skipped if Today downloaded one in the last minute).
+        _ = server.today(for: country.code)
+        await server.loadToday(country.code, force: false)
         if let story = server.story(for: article) {
             serverLog("Fold from the server: \"\(story.headline)\"")
             return story
         }
         if server.isUsable {
-            // The server folds the day's biggest stories every 15 minutes; this one isn't done yet.
-            throw FoldError.foldingSoon
+            // A story from the last 30 minutes will be folded in the server's next run; an older one won't be.
+            let age = Date.now.timeIntervalSince(article.publishedAt ?? .distantPast)
+            throw age < NewsViewModel.foldingSoonFor ? FoldError.foldingSoon : FoldError.noFold
         }
         serverLog("Server unreachable: folding \"\(article.title)\" on this iPhone")
         return try await onDevice.fold(article, in: country, onPartial: onPartial)

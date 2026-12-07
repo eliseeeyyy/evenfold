@@ -305,6 +305,20 @@ struct ArticleDetailView: View {
                     .contentTransition(.opacity)
                     .accessibilityLabel("In short: \(inShort)")
             }
+
+            // "Why it matters": one sentence from the server's Fold, under "In short". Hidden if there isn't one.
+            if let why = foldedStory?.whyItMatters?.trimmingCharacters(in: .whitespacesAndNewlines), !why.isEmpty {
+                VStack(alignment: .leading, spacing: EvenfoldTheme.gapTiny) {
+                    Text("Why it matters")
+                        .evenfoldSectionLabel()
+                    TermText(text: why, terms: foldedStory?.hardTerms ?? [])
+                        .font(EvenfoldTheme.Fonts.body)
+                        .foregroundStyle(EvenfoldTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
         }
         .padding(.top, EvenfoldTheme.gapSmall)
     }

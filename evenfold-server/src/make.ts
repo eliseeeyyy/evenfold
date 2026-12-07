@@ -3,8 +3,8 @@
 // For each country:
 // 1. Group the last 24 hours of its stories (world-news stories left out) by shared key words
 //    and meaning, see group.ts. New headlines get their embedding from Workers AI first (embed.ts).
-// 2. Take the top groups with at least 2 outlets (most outlets, then newest):
-//    15 for the UK, 8 for Ireland, 5 for every other country.
+// 2. Take every group with at least 2 outlets (most outlets, then newest), up to
+//    40 for the UK, 20 for Ireland and 10 for every other country.
 // 3. Skip groups already folded whose outlets haven't changed. A group is "already folded"
 //    if it shares a story with a saved Fold. Except:
 //    - a group that failed gets one more try 2 hours later, even without new outlets
@@ -25,14 +25,17 @@ import { ukDate, ukHour } from "./time";
 const hour = 60 * 60 * 1000;
 /** The most story groups folded per country: the UK and Ireland have the most outlets. */
 function groupsPerCountry(country: string): number {
-  if (country === "gb") return 15;
-  if (country === "ie") return 8;
-  return 5;
+  if (country === "gb") return 40;
+  if (country === "ie") return 20;
+  return 10;
 }
-/** The most Folds made in one run, so one run never takes too long (the rest wait for the next run). */
-const foldsPerRun = 40;
+/**
+ * The most Folds made in one run, so one run finishes well within its 15 minutes (the rest wait
+ * for the next run). About 80 Folds, 6 at a time, take roughly 3 to 4 minutes.
+ */
+const foldsPerRun = 80;
 /** How many Folds are made at the same time. */
-const foldsAtOnce = 4;
+const foldsAtOnce = 6;
 /** How long after failing a group gets its one extra try. */
 const retryAfter = 2 * hour;
 /** Folds not updated for this long are deleted. */

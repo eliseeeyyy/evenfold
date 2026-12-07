@@ -23,6 +23,8 @@ struct StoryRow: View {
     var isDimmed = false
     /// True once the person has read the story: a dimmer headline (85%) and a small checkmark by the time.
     var isRead = false
+    /// True for a story the server is about to fold (2+ outlets, under 30 minutes old): shows "Folding soon".
+    var isFoldingSoon = false
 
     /// The photo's size, growing a little with Dynamic Type.
     @ScaledMetric(relativeTo: .headline) private var thumbnailSize: CGFloat = 72
@@ -44,6 +46,12 @@ struct StoryRow: View {
 
                 if hasBothSides {
                     BothSidesLabel()
+                }
+
+                if isFoldingSoon {
+                    Label("Folding soon", systemImage: "hourglass")
+                        .font(EvenfoldTheme.Fonts.note.weight(.semibold))
+                        .foregroundStyle(EvenfoldTheme.textSecondary)
                 }
 
                 if let coverage {

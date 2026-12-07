@@ -45,8 +45,10 @@ nonisolated enum FoldError: LocalizedError {
     case unavailable(String)
     /// Only one outlet is reporting this story, so there's nothing to compare.
     case notEnoughCoverage(outlet: String)
-    /// The server hasn't folded this story yet (it folds the day's biggest stories every 15 minutes).
+    /// The server hasn't folded this story yet, but will in its next run (2+ outlets, under 30 minutes old).
     case foldingSoon
+    /// The server won't fold this story (e.g. only one outlet covers it).
+    case noFold
     /// The model refused, or its answer didn't pass our checks.
     /// `detail` is the exact technical reason, shown only in DEBUG builds.
     case couldNotAnalyse(detail: String)
@@ -58,7 +60,9 @@ nonisolated enum FoldError: LocalizedError {
         case .notEnoughCoverage(let outlet):
             String(localized: "Only \(outlet) is reporting this story so far, so there's nothing to compare yet.")
         case .foldingSoon:
-            String(localized: "Folding soon. Evenfold folds the day's biggest stories first, so check back in a few minutes.")
+            String(localized: "Folding soon. Evenfold folds new stories every 15 minutes, so check back in a few minutes.")
+        case .noFold:
+            String(localized: "This story doesn't have a Fold. Tap Read Full Article to read it.")
         case .couldNotAnalyse:
             String(localized: "Couldn't fold this story. It may involve sensitive topics, or the other coverage wasn't about the same event.")
         }

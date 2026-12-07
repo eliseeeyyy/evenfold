@@ -5,6 +5,7 @@
 //   then makes Folds of the biggest new or changed stories with Claude Haiku (make.ts), and from
 //   06:00 UK time it picks each country's Daily Fold.
 // - `fetch`: it answers the app's requests:
+//     GET  /v1/today?country=gb   → everything Today shows, in one answer (see `today` below)
 //     GET  /v1/folds?country=gb   → that country's Folds from the last 24 hours, newest first
 //     GET  /v1/folds/{id}         → one Fold
 //     GET  /v1/stories?country=gb → that country's stories, newest first (at most 100)
@@ -17,6 +18,7 @@
 import { pricePerMillion, dailyRequestCap } from "./claude";
 import { collect } from "./collect";
 import { countryCodes } from "./feeds";
+import { groupStories, type GroupStory } from "./group";
 import { makeFolds, pickDailyFolds, type FoldEnv } from "./make";
 import { ukDate } from "./time";
 
@@ -97,8 +99,8 @@ interface FoldRow {
   updated_at: number;
 }
 
-/** A Fold as the app gets it. */
-function foldJSON(row: FoldRow, dailyID: string | null) {
+/** A Fold as the app gets it. `imageURL` is a photo from one of its articles, if there is one. */
+function foldJSON(row: FoldRow, dailyID: string | null, imageURL: string | null = null) {
   const fold = JSON.parse(row.fold_json);
   const side = (content: { label: string; summary: string } | null, outlets: string[]) =>
     content ? { label: content.label, summary: content.summary, outlets } : null;
@@ -119,6 +121,7 @@ function foldJSON(row: FoldRow, dailyID: string | null) {
     sources: JSON.parse(row.sources),
     outletCount: row.outlet_count,
     latestStoryAt: new Date(row.latest_story_at).toISOString(),
+    imageURL,
     model: row.model,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -152,6 +155,103 @@ async function fold(db: D1Database, id: string) {
   const row = await db.prepare("SELECT * FROM folds WHERE id = ? AND status = 'ok'").bind(id).first<FoldRow>();
   if (!row) return null;
   return foldJSON(row, await dailyFoldID(db, row.country));
+}
+
+// MARK: - Today
+
+/** How long a story with 2+ outlets counts as "Folding soon": the next run (every 15 minutes) should fold it. */
+const foldingSoonFor = 30 * 60 * 1000;
+
+/** The order for picking a headline to show: never a left-side or right-side outlet's if there's another. */
+const leanOrder = ["centre", "unknown", "centreLeft", "centreRight", "left", "right"];
+
+/** A story without a Fold, as a plain headline row. */
+function headlineJSON(story: GroupStory, outletCount: number) {
+  return {
+    outlet: story.outlet,
+    lean: story.lean,
+    headline: story.title,
+    link: story.link,
+    publishedAt: new Date(story.publishedAt).toISOString(),
+    outletCount,
+  };
+}
+
+/**
+ * GET /v1/today?country=gb: everything Today shows, in one answer.
+ * - dailyFold: the country's Daily Fold (also in `folds`).
+ * - folds: every Fold from the last 48 hours, newest first, each with its photo.
+ * - foldingSoon: stories with 2+ outlets from the last 30 minutes that aren't folded yet
+ *   (the next run folds them). Shown with their most centrist outlet's headline.
+ * - moreHeadlines: every other story from the last 24 hours that has no Fold: single-outlet stories,
+ *   and groups that couldn't be folded (newest first, at most 100).
+ * Stories are grouped the same way as for folding (group.ts), so a headline is in exactly one place.
+ */
+async function today(db: D1Database, country: string) {
+  const now = Date.now();
+  const dailyID = await dailyFoldID(db, country);
+  const { results: rows } = await db
+    .prepare(
+      `SELECT * FROM folds WHERE country = ? AND status = 'ok' AND (latest_story_at >= ? OR id = ?)
+       ORDER BY latest_story_at DESC`,
+    )
+    .bind(country, now - 48 * hour, dailyID ?? "")
+    .all<FoldRow & { story_ids: string }>();
+
+  // The last 24 hours of the country's stories (not world news), with their photos and embeddings.
+  const { results: storyRows } = await db
+    .prepare(
+      `SELECT id, outlet, lean, kind, title, description, link, image_url, published_at, embedding
+       FROM stories WHERE country = ? AND is_world = 0 AND published_at >= ?`,
+    )
+    .bind(country, now - 24 * hour)
+    .all<Record<string, string | number | null>>();
+  const photos = new Map(storyRows.filter((row) => row.image_url).map((row) => [row.id as string, row.image_url as string]));
+
+  // Each Fold with a photo from one of its stories.
+  const folded = new Set<string>();
+  const folds = rows.map((row) => {
+    const ids = JSON.parse(row.story_ids) as string[];
+    ids.forEach((id) => folded.add(id));
+    const photo = ids.map((id) => photos.get(id)).find(Boolean) ?? null;
+    return foldJSON(row, dailyID, photo);
+  });
+
+  // Everything else: group the stories, and leave out groups that already have a Fold.
+  const stories: GroupStory[] = storyRows.map((row) => ({
+    id: row.id as string,
+    outlet: row.outlet as string,
+    lean: row.lean as string,
+    kind: row.kind as string,
+    title: row.title as string,
+    description: row.description as string | null,
+    link: row.link as string,
+    publishedAt: row.published_at as number,
+    embedding: row.embedding ? (JSON.parse(row.embedding as string) as number[]) : null,
+  }));
+  const foldingSoon: Array<ReturnType<typeof headlineJSON>> = [];
+  const moreHeadlines: Array<ReturnType<typeof headlineJSON>> = [];
+  for (const group of groupStories(stories)) {
+    if (group.stories.some((story) => folded.has(story.id))) continue;
+    // Search-only feeds (often world news) never make a Today row on their own, like in the app.
+    const shown = group.stories.filter((story) => story.kind !== "searchOnly");
+    if (shown.length === 0) continue;
+    if (group.outlets.length >= 2 && now - group.latestAt < foldingSoonFor) {
+      const pick = [...shown].sort((a, b) => leanOrder.indexOf(a.lean) - leanOrder.indexOf(b.lean))[0];
+      foldingSoon.push(headlineJSON(pick, group.outlets.length));
+    } else {
+      moreHeadlines.push(headlineJSON(shown[0], group.outlets.length));
+    }
+  }
+  const newestFirst = (a: { publishedAt: string }, b: { publishedAt: string }) => b.publishedAt.localeCompare(a.publishedAt);
+  return {
+    country,
+    generatedAt: new Date(now).toISOString(),
+    dailyFold: folds.find((fold) => fold.isDaily) ?? null,
+    folds,
+    foldingSoon: foldingSoon.sort(newestFirst),
+    moreHeadlines: moreHeadlines.sort(newestFirst).slice(0, 100),
+  };
 }
 
 // MARK: - Stories (step 1)
@@ -275,6 +375,13 @@ export default {
       // Everything else needs the app's key.
       if (!hasKey(request, "X-Evenfold-Key", env.APP_KEY)) return error("Missing or wrong X-Evenfold-Key.", 401);
 
+      if (url.pathname === "/v1/today") {
+        const country = (url.searchParams.get("country") ?? "").toLowerCase();
+        if (!countryCodes.has(country) || country === "europe") {
+          return error("Unknown country. Use a two-letter code like ?country=gb.", 400);
+        }
+        return cached(`today:${country}`, () => today(env.DB, country));
+      }
       if (url.pathname === "/v1/folds") {
         const country = (url.searchParams.get("country") ?? "").toLowerCase();
         if (!countryCodes.has(country) || country === "europe") {
