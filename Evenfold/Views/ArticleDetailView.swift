@@ -327,10 +327,10 @@ struct ArticleDetailView: View {
 
     // MARK: - The Fold
 
-    /// The article as a simple story (headline, summary as its one fact, no sides yet),
-    /// so "How Europe sees it" can search for it before the Fold is ready.
+    /// The server's Fold for this article (even before the page shows it, or after Today's last download
+    /// failed), else the article as a simple story (headline, summary as its one fact, no sides yet).
     private var articleStory: FoldStory {
-        FoldStory(standInFor: article, country: Country.with(code: selectedCountryCode))
+        ServerFolds.shared.story(for: article) ?? FoldStory(standInFor: article, country: Country.with(code: selectedCountryCode))
     }
 
     /// True once the finished Fold (with its own Sources) is showing.

@@ -293,6 +293,9 @@ private struct SwipeCountryCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .evenfoldCard()
+        // For the UI test (EvenfoldUITests).
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("europe-country-card")
     }
 
     /// A small label with its text underneath, e.g. "ONLY HERE" and one sentence.

@@ -4,9 +4,12 @@ import NaturalLanguage
 import os
 
 /// Prints a "[Europe]" line in DEBUG builds, to see why a story did or didn't find coverage.
+/// Also written to the system log, so it can be read during UI tests (where printed lines are lost).
 nonisolated func europeLog(_ message: @autoclosure () -> String) {
     #if DEBUG
-    print("[Europe] " + message())
+    let line = message()
+    print("[Europe] " + line)
+    Logger(subsystem: "Evenfold", category: "Europe").notice("[Europe] \(line, privacy: .public)")
     #endif
 }
 

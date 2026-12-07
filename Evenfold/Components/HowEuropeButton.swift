@@ -42,6 +42,8 @@ struct HowEuropeButton: View {
         }
         .buttonStyle(.glass)
         .accessibilityHint("Shows how outlets in other European countries frame this story")
+        // For the UI test (EvenfoldUITests).
+        .accessibilityIdentifier("how-europe-button")
         .animation(EvenfoldTheme.Motion.standard, value: europeCheck)
         .task(id: story.id) {
             // Server Folds already know their countries.
@@ -61,9 +63,9 @@ struct HowEuropeButton: View {
         }
     }
 
-    /// True for a server Fold while the server can be reached: its view comes from the server.
+    /// True for a server Fold: its view comes from the server (even if Today's last download failed).
     private var usesServer: Bool {
-        story.isFromServer && ServerFolds.shared.isUsable
+        story.isFromServer && ServerFolds.shared.isConfigured
     }
 
     /// e.g. "Checking European outlets…", "Covered in 3 countries", "Wider topic in 4 countries"

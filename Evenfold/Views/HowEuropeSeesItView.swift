@@ -195,6 +195,9 @@ struct HowEuropeSeesItView: View {
                         biggestDifference: model.summary?.differences,
                         onOpen: { openCountry = $0 }
                     )
+                    // For the UI test (EvenfoldUITests).
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("europe-country-card")
                 } else {
                     EuropeSwipeCards(countries: homeFirstCountries, current: $swipeCountry, onOpen: { openCountry = $0 })
                 }
@@ -338,18 +341,21 @@ struct HowEuropeSeesItView: View {
             PlaceholderCard(lines: 3)
 
         case .notEnoughCoverage:
-            // The request failed: offer another try (never "Mostly a … story" without a real answer).
+            // No answer from the server right now: tapping tries again (never "Mostly a … story"
+            // unless the server searched and found nothing).
             if model.loadFailed {
                 Button {
                     Task { await model.retry(for: story) }
                 } label: {
-                    Label("Couldn't load — tap to try again", systemImage: "arrow.clockwise")
+                    Label("Not available yet — try again later", systemImage: "arrow.clockwise")
                         .font(EvenfoldTheme.Fonts.body)
                         .foregroundStyle(EvenfoldTheme.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .evenfoldCard()
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint("Tries again")
+                .accessibilityIdentifier("europe-message")
             // The server's message ("Not covered elsewhere yet…" or "Mostly a … story"), or the on-device one.
             } else if let message = model.serverMessage {
                 messageCard(message)
@@ -393,6 +399,7 @@ struct HowEuropeSeesItView: View {
             .foregroundStyle(EvenfoldTheme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .evenfoldCard()
+            .accessibilityIdentifier("europe-message")
     }
 
     // MARK: - Share
@@ -508,6 +515,8 @@ struct CountryCard: View {
             .padding(.top, EvenfoldTheme.gapTiny)
         }
         .evenfoldCard()
+        // For the UI test (EvenfoldUITests).
+        .accessibilityIdentifier("europe-country-card")
     }
 }
 

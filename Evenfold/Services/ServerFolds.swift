@@ -66,6 +66,11 @@ final class ServerFolds {
         storiesByKey[article.id] ?? storiesByKey[Self.linkKey(article.articleURL.absoluteString)]
     }
 
+    /// The server's Fold for a story's row ID ("fold-…"), e.g. for a stand-in made before the Fold loaded.
+    func story(rowID: String) -> FoldStory? {
+        storiesByKey[rowID]
+    }
+
     /// The newest copy of a server Fold, by its ID (e.g. to see if its simple version is ready now).
     func story(foldID: String) -> FoldStory? {
         storiesByKey["fold-" + foldID]
@@ -74,11 +79,14 @@ final class ServerFolds {
     /// The answer to "How Europe sees it" for one Fold.
     enum EuropeResult {
         case view(ServerEuropeView)
-        /// The server has no view for this Fold (yet).
+        /// The server searched outlets abroad and found no coverage.
         case none
-        /// The server couldn't be reached: use the on-device version.
-        case unreachable
+        /// No answer right now (no connection, the server is busy, or it doesn't know this Fold).
+        case unavailable
     }
+
+    /// The server's 404 message when it searched outlets abroad and found nothing (see src/index.ts).
+    private static let notCoveredMessage = "Not covered elsewhere yet."
 
     /// A Fold's "How Europe sees it" view, only when someone opens it. POST /v1/folds/{id}/europe
     /// returns the saved view at once, or (the first time) makes it, which can take about 30 seconds.
@@ -90,13 +98,13 @@ final class ServerFolds {
             let view: ServerEuropeView = try await request("/v1/folds/\(foldID)/europe", method: "POST", timeout: 60)
             serverLog("Europe view from the server: \(view.countries.count) countries")
             return .view(view)
-        } catch let error as ServerError where error.status == 404 {
-            europeLog("the server answered 404: no view for this Fold")
+        } catch let error as ServerError where error.status == 404 && error.message == Self.notCoveredMessage {
+            europeLog("the server searched and found no coverage abroad")
             return .none
         } catch {
-            europeLog("the request failed: \(String(describing: error))")
-            serverLog("Europe view: server unreachable (\(error.localizedDescription)); using the on-device version")
-            return .unreachable
+            // Includes a 404 "Not found." (the server doesn't know this Fold, e.g. it was dropped).
+            europeLog("no view right now: \(String(describing: error))")
+            return .unavailable
         }
     }
 
@@ -140,6 +148,10 @@ final class ServerFolds {
     private func download(_ countryCode: String) async -> Bool {
         let start = ContinuousClock.now
         do {
+            #if DEBUG
+            // For the UI test: Today's download fails, as after a dropped connection on a phone.
+            if UserDefaults.standard.bool(forKey: "debugTodayFails") { throw URLError(.networkConnectionLost) }
+            #endif
             let answer: TodayAnswer = try await request("/v1/today", query: [URLQueryItem(name: "country", value: countryCode)])
             use(answer, for: countryCode)
             cache.save(answer, for: countryCode)
@@ -167,7 +179,10 @@ final class ServerFolds {
         request.timeoutInterval = timeout
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw ServerError(status: status) }
+        guard status == 200 else {
+            // The server explains errors as {"error": "…"}.
+            throw ServerError(status: status, message: try? JSONDecoder().decode(ServerError.Explanation.self, from: data).error)
+        }
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 
@@ -197,6 +212,10 @@ final class ServerFolds {
 /// The server answered, but not with "OK" (e.g. 404 Not Found, or 500).
 nonisolated struct ServerError: LocalizedError {
     let status: Int
+    /// The server's explanation, e.g. "Not covered elsewhere yet.".
+    var message: String? = nil
+    /// An error's body from the server: {"error": "…"}.
+    struct Explanation: Decodable { let error: String }
     var errorDescription: String? { "HTTP \(status)" }
 }
 

@@ -123,7 +123,7 @@ private struct StoryActions: ViewModifier {
 
     /// The Fold, or a simple stand-in made from the article when there's no Fold yet.
     private var europeStory: FoldStory {
-        story ?? FoldStory(standInFor: article, country: Country.with(code: selectedCountryCode))
+        story ?? ServerFolds.shared.story(for: article) ?? FoldStory(standInFor: article, country: Country.with(code: selectedCountryCode))
     }
 
     // MARK: - Actions

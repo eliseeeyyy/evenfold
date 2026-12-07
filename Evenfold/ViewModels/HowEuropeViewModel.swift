@@ -111,15 +111,16 @@ final class HowEuropeViewModel {
             .min { $0.article.publishedAt! < $1.article.publishedAt! }
     }
 
-    /// True when asking the server failed (no connection, an error, or it was busy). The sheet then says
-    /// "Couldn't load — tap to try again" (never "Mostly a … story", which needs a real answer).
+    /// True when the server has no view for us right now (no connection, it was busy, or it doesn't
+    /// know the story). The sheet then says "Not available yet — try again later" (never
+    /// "Mostly a … story", which needs the server to have searched).
     private(set) var loadFailed = false
 
     /// Asks the server for the Fold's view. The answer decides what the sheet shows:
     /// - a view: the big picture and the country cards;
     /// - none: the server searched outlets abroad and found no coverage, so "Mostly a United Kingdom
     ///   story" (or "Not covered elsewhere yet — check back later" for stories about events abroad);
-    /// - a failure: "Couldn't load — tap to try again".
+    /// - no answer: "Not available yet — try again later".
     private func loadFromServer(_ story: FoldStory) async {
         isFromServer = true
         loadFailed = false
@@ -139,8 +140,8 @@ final class HowEuropeViewModel {
                 : String(localized: "Mostly a \(story.country.name) story")
             europeLog("the server searched and found no coverage abroad: showing \"\(serverMessage!)\"")
             phase = .notEnoughCoverage
-        case .unreachable:
-            europeLog("the request failed: showing \"Couldn't load — tap to try again\"")
+        case .unavailable:
+            europeLog("no answer from the server: showing \"Not available yet — try again later\"")
             loadFailed = true
             phase = .notEnoughCoverage
         }
@@ -158,14 +159,20 @@ final class HowEuropeViewModel {
         europeLog("sheet opened: phase \(phase) · server Fold: \(story.isFromServer) · server reachable: \(ServerFolds.shared.isUsable)")
         guard phase == .idle else { return }
 
-        // A server Fold: always ask the server (it returns its view, or searches outlets abroad and writes
-        // one). Only when the server can't be reached at all (offline) is it made on this iPhone.
-        if story.isFromServer, ServerFolds.shared.isUsable {
-            await loadFromServer(story)
+        // With the server set up, the view only ever comes from the server (never from Apple Intelligence
+        // on this iPhone), even when Today's last download failed: asking is the real test of the connection.
+        if ServerFolds.shared.isConfigured {
+            // Opened on a stand-in (e.g. before the Fold page had loaded): use the server's Fold for it.
+            if let serverStory = story.isFromServer ? story : ServerFolds.shared.story(rowID: story.id) {
+                await loadFromServer(serverStory)
+            } else {
+                europeLog("the server hasn't folded \"\(story.headline)\": showing \"Not available yet — try again later\"")
+                loadFailed = true
+                phase = .notEnoughCoverage
+            }
             return
-        } else {
-            europeLog("not a server Fold, or the server can't be reached: making it on this iPhone")
         }
+        europeLog("no server set up (no Secrets.plist): making it on this iPhone")
 
         // Saved in the last 6 hours? Show it straight away.
         if let saved = EuropeCoverageFinder.cache.value(for: story.id) {
