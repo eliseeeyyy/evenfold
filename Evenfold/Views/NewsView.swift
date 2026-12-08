@@ -25,6 +25,8 @@ struct NewsView: View {
     @AppStorage("todayBothSidesOnly") private var bothSidesOnly = false
     /// True while Today is on screen (not covered by a story page), so the 5-minute check only runs then.
     @State private var isOnScreen = false
+    /// Active while the app is in the foreground (checks for new stories stop in the background).
+    @Environment(\.scenePhase) private var scenePhase
 
     /// The pages pushed on top of Today (e.g. a Fold), so a widget link can open one.
     @State private var path = NavigationPath()
@@ -126,12 +128,14 @@ struct NewsView: View {
                 .task(id: feedID) {
                     await viewModel.loadIfNeeded(countryCode: selectedCountryCode, topic: selectedTopic)
                 }
-                // While Today is on screen, look for newer stories every 5 minutes. They wait behind
-                // the "3 new" badge, so the list doesn't move while you're reading.
-                .task(id: "\(feedID)-\(isOnScreen)") {
-                    guard isOnScreen else { return }
+                // While Today is on screen and the app is in the foreground, look for newer stories:
+                // every minute from the server (one small request), every 5 minutes from the feeds.
+                // They wait behind the "3 new" badge, so the list doesn't move while you're reading.
+                .task(id: "\(feedID)-\(isOnScreen)-\(scenePhase == .active)") {
+                    guard isOnScreen, scenePhase == .active else { return }
+                    let interval: Duration = ServerFolds.shared.isConfigured ? .seconds(60) : .seconds(5 * 60)
                     while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(5 * 60))
+                        try? await Task.sleep(for: interval)
                         guard !Task.isCancelled else { return }
                         await viewModel.checkForNewStories()
                     }

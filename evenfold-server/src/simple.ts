@@ -4,7 +4,7 @@
 // (POST /v1/folds/{id}/simple), which makes it, saves it for everyone, and returns it. The answer is checked like a Fold
 // (complete sentences, nothing copied from the articles, the same number of facts); anything wrong
 // is sent back once with the reason. A Fold whose simple version still fails is marked as skipped,
-// so it isn't tried every 15 minutes. When a Fold is remade, its simple version is made again.
+// so it isn't tried every run. When a Fold is remade, its simple version is made again.
 import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";

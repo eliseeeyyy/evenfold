@@ -6,7 +6,7 @@
 // 3. If Claude says the articles are about related but different events, it names the main
 //    event and the outlets that cover it, and the Fold is written again from only those outlets.
 // 4. Check it with the app's rules. If something's wrong, ask once more, saying what was wrong.
-//    If it's still wrong, the group is skipped (and remembered, so it isn't tried every 15 minutes).
+//    If it's still wrong, the group is skipped (and remembered, so it isn't tried every run).
 // Claude asks at most twice per group.
 import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";

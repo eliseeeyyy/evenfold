@@ -6,7 +6,8 @@
 // 2. Take every group with at least 2 outlets (most outlets, then newest), up to
 //    40 for the UK, 20 for Ireland and 10 for every other country.
 // 3. Skip groups already folded whose outlets haven't changed. A group is "already folded"
-//    if it shares a story with a saved Fold. Except:
+//    if it shares a story with a saved Fold. When new outlets join a Fold, it's remade, but at most
+//    once an hour (runs are every 5 minutes, so a busy story isn't rewritten every run). Except:
 //    - a group that failed gets one more try 2 hours later, even without new outlets
 //      (the story may be clearer by then), and
 //    - a Fold made with older instructions (`promptVersion`) is remade once.
@@ -32,14 +33,16 @@ function groupsPerCountry(country: string): number {
   return 10;
 }
 /**
- * The most Folds made in one run, so one run finishes well within its 15 minutes (the rest wait
- * for the next run). About 80 Folds, 6 at a time, take roughly 3 to 4 minutes.
+ * The most Folds made in one run (the rest wait for the next run). About 80 Folds, 6 at a time, take
+ * roughly 3 to 4 minutes; runs are every 5 minutes, and never two at once (see `foldJob` in index.ts).
  */
 const foldsPerRun = 80;
 /** How many Folds are made at the same time. */
 const foldsAtOnce = 6;
 /** How long after failing a group gets its one extra try. */
 const retryAfter = 2 * hour;
+/** A Fold is remade with new outlets at most this often. */
+const remakeAtMostEvery = 1 * hour;
 /** Folds not updated for this long are deleted. */
 const keepFoldsFor = 7 * 24 * hour;
 
@@ -92,6 +95,8 @@ interface SavedGroup {
   outlets: string[];
   /** When the last attempt failed, or `null` if it worked. */
   failedAt: number | null;
+  /** When it was last (re)made or tried. */
+  updatedAt: number;
   /** True once a failed group has had its extra try. */
   retried: boolean;
   promptVersion: number;
@@ -119,7 +124,10 @@ function jobFor(country: string, group: StoryGroup, rank: number, saved: SavedGr
   const match = savedMatch(group, saved);
   const job = (why: Job["why"]): Job => ({ country, group, saved: match, rank, why, savedInCountry: saved, canSplit });
   if (!match) return job("new");
-  if (!group.outlets.every((outlet) => match.outlets.includes(outlet))) return job("new outlets");
+  // New outlets joined: remade, unless it was (re)made in the last hour (then it waits for a later run).
+  if (!group.outlets.every((outlet) => match.outlets.includes(outlet))) {
+    return now - match.updatedAt >= remakeAtMostEvery ? job("new outlets") : null;
+  }
   // Failed, no new outlets, but it's been 2 hours: one more try.
   if (match.failedAt !== null && !match.retried && now - match.failedAt >= retryAfter) return job("retry after 2 hours");
   if (match.status === "ok" && match.promptVersion < promptVersion) return job("new instructions");
@@ -166,15 +174,16 @@ async function jobsFor(env: FoldEnv, country: string, now: number): Promise<{ jo
   const groups = topGroups(groupStories(stories), groupsPerCountry(country));
 
   const { results: savedRows } = await db
-    .prepare("SELECT id, status, story_ids, outlets, failed_at, retried, prompt_version FROM folds WHERE country = ?")
+    .prepare("SELECT id, status, story_ids, outlets, failed_at, updated_at, retried, prompt_version FROM folds WHERE country = ?")
     .bind(country)
-    .all<{ id: string; status: string; story_ids: string; outlets: string; failed_at: number | null; retried: number; prompt_version: number }>();
+    .all<{ id: string; status: string; story_ids: string; outlets: string; failed_at: number | null; updated_at: number; retried: number; prompt_version: number }>();
   const saved: SavedGroup[] = savedRows.map((row) => ({
     id: row.id,
     status: row.status,
     storyIDs: JSON.parse(row.story_ids),
     outlets: JSON.parse(row.outlets),
     failedAt: row.failed_at,
+    updatedAt: row.updated_at,
     retried: row.retried === 1,
     promptVersion: row.prompt_version,
   }));

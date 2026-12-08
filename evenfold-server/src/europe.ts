@@ -10,14 +10,14 @@
 //    the angle, how its outlets framed it, what only they mention, why it matters there, and their
 //    main concern. It's checked like a Fold (complete sentences, nothing copied); anything wrong is
 //    sent back once. The view is saved with the Fold.
-// 4. Views of international Folds are prepared in advance: in the same 15-minute run that makes the
+// 4. Views of international Folds are prepared in advance: in the same 5-minute run that makes the
 //    Fold, so opening it is instant. Other Folds get theirs the first time someone opens "How Europe
 //    sees it" (POST /v1/folds/{id}/europe), streamed so the big picture and each country appear as
 //    soon as Claude has written them. Every Fold asked for is searched, home news too: a Zelensky visit
 //    to London or Channel crossings are UK events (isInternational = false), but covered abroad as well.
 // 5. Each view is checked for new countries only once, 6 hours after it was made (and rewritten only
 //    if some joined). After that it stays as it is.
-// Step 1 runs every 15 minutes for every country, so coverage abroad is always ready to be found.
+// Step 1 runs every 5 minutes for every country, so coverage abroad is always ready to be found.
 import type Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";

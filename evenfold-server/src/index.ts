@@ -1,9 +1,11 @@
 // Evenfold's server: a Cloudflare Worker.
 //
 // It does two things:
-// - `scheduled`: every 15 minutes (the Cron Trigger in wrangler.jsonc) it collects news (collect.ts),
-//   then makes Folds of the biggest new or changed stories with Claude Haiku (make.ts), and from
-//   06:00 UK time it picks each country's Daily Fold.
+// - `scheduled` (the Cron Triggers in wrangler.jsonc):
+//   - every 2 minutes it collects news (collect.ts), so new headlines reach Today within minutes;
+//   - every 5 minutes it makes Folds of the biggest new or changed stories with Claude Haiku (make.ts),
+//     prepares "How Europe sees it" for new international Folds, and from 06:00 UK time picks each
+//     country's Daily Fold. Never two of these at once (a lock in the job_locks table).
 // - `fetch`: it answers the app's requests:
 //     GET  /v1/today?country=gb   → everything Today shows, in one answer (see `today` below)
 //     GET  /v1/folds?country=gb   → that country's Folds from the last 24 hours, newest first
@@ -18,7 +20,7 @@
 //   the daily Claude cap (503 when it's reached).
 //     GET  /v1/stories?country=gb → that country's stories, newest first (at most 100)
 //     GET  /v1/health             → the last collection, and today's Folds, Claude requests, tokens and cost
-//     POST /v1/admin/run          → runs the 15-minute job now (needs the admin key, for testing)
+//     POST /v1/admin/run          → collects the news and makes Folds now (needs the admin key, for testing)
 //     POST /v1/admin/merge-duplicates → merges Folds already saved twice for the same story (admin key)
 //
 // Every request needs the header "X-Evenfold-Key" (the APP_KEY secret), or it gets 401.
@@ -218,7 +220,7 @@ async function fold(db: D1Database, id: string) {
 
 // MARK: - Today
 
-/** How long a story with 2+ outlets counts as "Folding soon": the next run (every 15 minutes) should fold it. */
+/** How long a story with 2+ outlets counts as "Folding soon": a run (every 5 minutes) should fold it well before. */
 const foldingSoonFor = 30 * 60 * 1000;
 
 /** The order for picking a headline to show: never a left-side or right-side outlet's if there's another. */
@@ -384,7 +386,7 @@ async function health(db: D1Database) {
   const used = usage?.requests ?? 0;
   return {
     // "ok" if news was collected in the last 30 minutes (two runs), otherwise something is wrong.
-    status: minutesAgo !== null && minutesAgo <= 30 ? "ok" : "stale",
+    status: minutesAgo !== null && minutesAgo <= 10 ? "ok" : "stale",
     // Shown once 80% of today's Claude cap is used (null until then).
     capWarning: used >= cap
       ? `Daily Claude cap reached: ${used} of ${cap} requests used. Nothing new is made until midnight UK time.`
@@ -397,6 +399,9 @@ async function health(db: D1Database) {
           minutesAgo,
           tookSeconds: Math.round(((lastRun.finished_at as number) - (lastRun.started_at as number)) / 100) / 10,
           feeds: lastRun.feeds_total,
+          // Feeds with something new this run (the rest said "not modified", were paused, or failed).
+          feedsChanged: lastRun.feeds_changed,
+          feedsPaused: lastRun.feeds_paused,
           feedsFailed: lastRun.feeds_failed,
           storiesFound: lastRun.stories_found,
           storiesNew: lastRun.stories_new,
@@ -441,13 +446,42 @@ async function health(db: D1Database) {
 
 // MARK: - The job
 
-/** The 15-minute job: collect the news, make Folds, and pick the Daily Fold from 06:00 UK time. */
+/** Both jobs now, one after the other (for testing, from /v1/admin/run). */
 async function runJob(env: Env) {
   const collection = await collect(env.DB);
-  const folds = await makeFolds(env);
-  const daily = await pickDailyFolds(env);
-  const extras = await makeExtras(env);
-  return { collection, folds, daily, extras };
+  return { collection, ...(await foldJob(env)) };
+}
+
+/** A job that makes Folds gives up its lock after this long at the latest (if it crashed). */
+const foldLockFor = 15 * 60 * 1000;
+
+/**
+ * The 5-minute job: make Folds from the news collected so far, pick the Daily Fold from 06:00 UK time,
+ * then the extras (embeddings, How Europe sees it, clues). Skipped if the last one is still running,
+ * so the same story is never folded by two runs at once.
+ */
+async function foldJob(env: Env) {
+  const now = Date.now();
+  const locked = await env.DB
+    .prepare(
+      `INSERT INTO job_locks (name, until) VALUES ('folds', ?)
+       ON CONFLICT (name) DO UPDATE SET until = excluded.until WHERE job_locks.until < ?
+       RETURNING until`,
+    )
+    .bind(now + foldLockFor, now)
+    .first();
+  if (!locked) {
+    console.log("[Folds] the last run is still going: skipping this one");
+    return { skipped: "the last run is still going" };
+  }
+  try {
+    const folds = await makeFolds(env);
+    const daily = await pickDailyFolds(env);
+    const extras = await makeExtras(env);
+    return { folds, daily, extras };
+  } finally {
+    await env.DB.prepare("DELETE FROM job_locks WHERE name = 'folds'").run();
+  }
 }
 
 /**
@@ -669,8 +703,8 @@ export default {
     }
   },
 
-  /** Runs every 15 minutes (the Cron Trigger): collects the news, then makes Folds. */
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(runJob(env));
+  // The Cron Triggers (wrangler.jsonc): every 2 minutes collects the news, every 5 minutes makes Folds.
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(controller.cron === "*/5 * * * *" ? foldJob(env) : collect(env.DB));
   },
 } satisfies ExportedHandler<Env>;

@@ -90,18 +90,23 @@ final class NewsViewModel {
     private var shownCountryCode: String?
     private var shownTopic: Topic = .all
 
-    /// Called every 5 minutes while Today is open: gets the latest stories from the same feeds the
-    /// app already uses (no NewsData requests), and counts the ones that aren't on screen yet.
+    /// Called while Today is open (every minute with the server, every 5 minutes otherwise): gets the
+    /// latest stories (from the server, or from the same feeds the app already uses, no NewsData
+    /// requests), and counts the ones that aren't on screen yet.
     /// Nothing on screen changes; the "3 new" badge appears instead.
     func checkForNewStories() async {
         guard case .loaded(let shown) = state, let countryCode = shownCountryCode else { return }
         let topic = shownTopic
-        // Today from the server: count the new Folds, and wait for a tap on "3 new" to show them.
+        // Today from the server: count the new Folds and "Folding soon" stories, and wait for a tap
+        // on "3 new" to show them.
         if ServerFolds.shared.isConfigured {
             guard await ServerFolds.shared.loadToday(countryCode), countryCode == shownCountryCode, topic == shownTopic,
                   let today = ServerFolds.shared.today(for: countryCode) else { return }
             let shownIDs = Set(shown.map(\.id))
-            let newIDs = today.folds.map(\.rowID).filter { !shownIDs.contains($0) }
+            // "Folding soon" rows are only shown under "All", and only while under 30 minutes old.
+            let soon = today.foldingSoon.filter { ($0.date ?? .distantPast) > .now.addingTimeInterval(-Self.foldingSoonFor) }
+            let rowIDs = today.folds.map(\.rowID) + (topic == .all ? soon.compactMap(\.article?.id) : [])
+            let newIDs = rowIDs.filter { !shownIDs.contains($0) }
             newsLog("\(countryCode): check for new Folds found \(newIDs.count)")
             guard !newIDs.isEmpty else { return }
             waitingToday = today

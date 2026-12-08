@@ -7,9 +7,9 @@
   // Which version of Cloudflare's runtime to use (keeps behaviour stable over time).
   "compatibility_date": "2026-11-01",
 
-  // The Cron Trigger: run the news collection every 15 minutes.
+  // The Cron Triggers: collect the news every 2 minutes, make Folds every 5 (see `scheduled` in index.ts).
   "triggers": {
-    "crons": ["*/15 * * * *"]
+    "crons": ["*/2 * * * *", "*/5 * * * *"]
   },
 
   // The D1 database where stories are stored. The code reaches it as `env.DB`.
