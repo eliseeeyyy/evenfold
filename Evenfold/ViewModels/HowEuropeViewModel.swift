@@ -70,7 +70,7 @@ final class HowEuropeViewModel {
     /// (international stories) or "Mostly a United Kingdom story" (home news).
     private(set) var serverMessage: String?
     /// True while the server makes the view for the first time (about 30 seconds): the sheet says
-    /// "Preparing…" over its placeholder cards.
+    /// "Preparing…" with a note and a spinner, and the parts appear as they're written.
     private(set) var isPreparing = false
 
     /// Finds each country's articles.
@@ -125,16 +125,30 @@ final class HowEuropeViewModel {
         isFromServer = true
         loadFailed = false
         serverMessage = nil
-        // The first time, the server searches and writes the view (about 30 seconds): "Preparing…".
-        isPreparing = (story.europeCountries ?? 0) == 0
+        // Not made yet (no view, and not looked for): the server writes it now, in about 30 seconds.
+        isPreparing = (story.europeCountries ?? 0) == 0 && story.europeChecked != true
         defer { isPreparing = false }
         phase = .searching
         europeLog("asking the server · countries known so far: \(story.europeCountries ?? 0)")
-        switch await ServerFolds.shared.europeView(foldID: story.id) {
+        let result = await ServerFolds.shared.europeView(foldID: story.id) { part in
+            // Shown as soon as it arrives; the finished view below replaces it all.
+            switch part {
+            case .bigPicture(let bigPicture):
+                summary = bigPicture
+            case .country(let country):
+                countries.removeAll { $0.countryCode == country.countryCode }
+                countries.append(country)
+                articlesByCountry[country.countryCode] = country.articles
+                otherCountryCount = countries.filter { $0.countryCode != story.country.code }.count
+            }
+            phase = .analysing
+        }
+        switch result {
         case .view(let view):
             europeLog("showing the server's view: \(view.countries.map(\.country))")
             show(view.analysis, storyCountry: story.country.code)
         case .none:
+            clearParts()
             serverMessage = story.isInternational == true
                 ? String(localized: "Not covered elsewhere yet — check back later")
                 : String(localized: "Mostly a \(story.country.name) story")
@@ -142,9 +156,18 @@ final class HowEuropeViewModel {
             phase = .notEnoughCoverage
         case .unavailable:
             europeLog("no answer from the server: showing \"Not available yet — try again later\"")
+            clearParts()
             loadFailed = true
             phase = .notEnoughCoverage
         }
+    }
+
+    /// Forgets parts shown while the view was being written (when it then couldn't be finished).
+    private func clearParts() {
+        summary = nil
+        countries = []
+        articlesByCountry = [:]
+        otherCountryCount = 0
     }
 
     /// "Tap to try again" after a failed request.

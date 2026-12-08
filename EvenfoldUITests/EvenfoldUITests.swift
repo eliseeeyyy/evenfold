@@ -2,6 +2,7 @@ import XCTest
 
 /// Checks "How Europe sees it" end to end, against the live server: opens a UK story that has a
 /// server Europe view, taps How Europe sees it, and waits for the country cards.
+/// The stories are real ones, so swap them for newer ones once they drop off Today (after 48 hours).
 /// Runs with Evenfold+ on ("Pretend I have Evenfold+"), the UK picked and onboarding skipped,
 /// all set through launch arguments (they only last for this run; nothing on the device changes).
 final class HowEuropeUITests: XCTestCase {
@@ -75,11 +76,5 @@ final class HowEuropeUITests: XCTestCase {
         let app = launchApp()
         openStory("hybrid attacks", in: app)
         checkCountryCards(for: "hybrid attacks", in: app)
-    }
-
-    func testEisenkotShowsCountryCards() {
-        let app = launchApp()
-        openStory("Eisenkot", in: app)
-        checkCountryCards(for: "Eisenkot", in: app)
     }
 }

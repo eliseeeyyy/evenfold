@@ -237,6 +237,20 @@ struct HowEuropeSeesItView: View {
                 .foregroundStyle(EvenfoldTheme.textSecondary)
                 .contentTransition(.opacity)
 
+            // The server is writing the view for the first time: the parts appear below as they're ready.
+            if model.isPreparing {
+                HStack(alignment: .firstTextBaseline, spacing: EvenfoldTheme.gapSmall) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Reading coverage from across Europe — this takes about 30 seconds the first time.")
+                        .font(EvenfoldTheme.Fonts.note)
+                        .foregroundStyle(EvenfoldTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
+
             countryStrip(proxy: proxy)
 
             // Shown rather than hiding the result when there's just one other country so far.
@@ -258,10 +272,10 @@ struct HowEuropeSeesItView: View {
 
     /// e.g. "Covered in 6 of 14 countries", or "Searching outlets across Europe…" while searching.
     private var coverageLine: String {
+        // The server is writing the view for the first time (until it's finished).
+        if model.isPreparing { return String(localized: "Preparing…") }
         switch model.phase {
         case .idle, .searching:
-            // The server is writing the view for the first time.
-            if model.isPreparing { return String(localized: "Preparing…") }
             return String(localized: "Searching outlets across Europe…")
         case .searchingTopic:
             return String(localized: "Not covered elsewhere yet. Looking at the wider topic…")

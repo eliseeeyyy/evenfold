@@ -88,16 +88,72 @@ final class ServerFolds {
     /// The server's 404 message when it searched outlets abroad and found nothing (see src/index.ts).
     private static let notCoveredMessage = "Not covered elsewhere yet."
 
+    /// A part of a view the server is still writing, shown before the whole view is ready.
+    enum EuropePart {
+        /// "What Europe agrees on" and "Where countries differ".
+        case bigPicture(EuropeSummary)
+        /// One country's card.
+        case country(CountryCoverage)
+    }
+
     /// A Fold's "How Europe sees it" view, only when someone opens it. POST /v1/folds/{id}/europe
-    /// returns the saved view at once, or (the first time) makes it, which can take about 30 seconds.
-    func europeView(foldID: String) async -> EuropeResult {
-        europeLog("calling POST /v1/folds/\(foldID)/europe")
+    /// returns the saved view at once (international Folds have theirs ready), or makes it the first
+    /// time, which takes about 30 seconds. That answer is streamed: `onPart` gets the big picture and
+    /// each country as soon as the server has them, then the finished view is returned.
+    func europeView(foldID: String, onPart: (EuropePart) -> Void = { _ in }) async -> EuropeResult {
+        europeLog("calling POST /v1/folds/\(foldID)/europe (streamed)")
         let start = ContinuousClock.now
-        defer { europeLog("…answered after \(start.duration(to: .now).formatted(.units(allowed: [.seconds, .milliseconds], width: .narrow)))") }
+        let elapsed = { start.duration(to: .now).formatted(.units(allowed: [.seconds, .milliseconds], width: .narrow)) }
+        defer { europeLog("…answered after \(elapsed())") }
         do {
-            let view: ServerEuropeView = try await request("/v1/folds/\(foldID)/europe", method: "POST", timeout: 60)
-            serverLog("Europe view from the server: \(view.countries.count) countries")
-            return .view(view)
+            var request = try makeRequest("/v1/folds/\(foldID)/europe", method: "POST", timeout: 60)
+            request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                var body = Data()
+                for try await byte in bytes { body.append(byte) }
+                throw ServerError(status: status, message: try? JSONDecoder().decode(ServerError.Explanation.self, from: body).error)
+            }
+            // A saved view can come as plain JSON (servers from before streaming): read it whole.
+            let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
+            if !contentType.contains("ndjson") {
+                var body = Data()
+                for try await byte in bytes { body.append(byte) }
+                let view = try JSONDecoder().decode(ServerEuropeView.self, from: body)
+                serverLog("Europe view from the server: \(view.countries.count) countries")
+                return .view(view)
+            }
+            // One JSON line per part, then always one last line (see `europeOnDemand` in src/index.ts).
+            for try await line in bytes.lines {
+                let answer = try JSONDecoder().decode(EuropeLine.self, from: Data(line.utf8))
+                switch answer.type {
+                case "bigPicture":
+                    if let bigPicture = answer.bigPicture {
+                        europeLog("big picture after \(elapsed())")
+                        onPart(.bigPicture(EuropeSummary(agreedFacts: bigPicture.agreedFacts, differences: bigPicture.differences)))
+                    }
+                case "country":
+                    if let country = answer.country {
+                        europeLog("\(country.country) after \(elapsed())")
+                        onPart(.country(country.coverage))
+                    }
+                case "view":
+                    if let view = answer.view {
+                        serverLog("Europe view from the server: \(view.countries.count) countries")
+                        return .view(view)
+                    }
+                case "none":
+                    europeLog("the server searched and found no coverage abroad")
+                    return .none
+                default:
+                    // "busy": today's Claude requests are used up.
+                    europeLog("the server is busy (\(answer.type))")
+                    return .unavailable
+                }
+            }
+            europeLog("the answer ended early")
+            return .unavailable
         } catch let error as ServerError where error.status == 404 && error.message == Self.notCoveredMessage {
             europeLog("the server searched and found no coverage abroad")
             return .none
@@ -172,11 +228,7 @@ final class ServerFolds {
     /// - Parameter timeout: Normally 10 seconds (if the server is slow, the app falls back to its saved
     ///   Folds); longer for requests that make something with Claude.
     private func request<Answer: Decodable>(_ path: String, query: [URLQueryItem] = [], method: String = "GET", timeout: TimeInterval = 10) async throws -> Answer {
-        guard let base = APIKeys.serverURL, let key = APIKeys.serverKey else { throw URLError(.userAuthenticationRequired) }
-        var request = URLRequest(url: base.appending(path: path).appending(queryItems: query))
-        request.httpMethod = method
-        request.setValue(key, forHTTPHeaderField: "X-Evenfold-Key")
-        request.timeoutInterval = timeout
+        let request = try makeRequest(path, query: query, method: method, timeout: timeout)
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
@@ -184,6 +236,16 @@ final class ServerFolds {
             throw ServerError(status: status, message: try? JSONDecoder().decode(ServerError.Explanation.self, from: data).error)
         }
         return try JSONDecoder().decode(Answer.self, from: data)
+    }
+
+    /// A request to the server with the app's key.
+    private func makeRequest(_ path: String, query: [URLQueryItem] = [], method: String = "GET", timeout: TimeInterval = 10) throws -> URLRequest {
+        guard let base = APIKeys.serverURL, let key = APIKeys.serverKey else { throw URLError(.userAuthenticationRequired) }
+        var request = URLRequest(url: base.appending(path: path).appending(queryItems: query))
+        request.httpMethod = method
+        request.setValue(key, forHTTPHeaderField: "X-Evenfold-Key")
+        request.timeoutInterval = timeout
+        return request
     }
 
     /// Keeps this answer for the country and indexes its Folds by row ID and by their articles' links.
@@ -240,6 +302,25 @@ nonisolated struct ServerEuropeView: Codable, Sendable {
         let whyItMatters: String
         let mainConcern: String
         let articles: [Article]
+
+        /// The country's card, in the shape the "How Europe sees it" screens use.
+        var coverage: CountryCoverage {
+            CountryCoverage(
+                countryCode: country,
+                countryName: Country.with(code: country).name,
+                angle: angle,
+                framing: framing,
+                mainConcern: mainConcern,
+                onlyHere: onlyHere,
+                whyItMatters: whyItMatters,
+                articles: articles.compactMap { article in
+                    URL(string: article.link).map {
+                        CoverageArticle(title: article.title, outlet: article.outlet, url: $0,
+                                        publishedAt: ServerFold.date(article.publishedAt), language: article.language)
+                    }
+                }
+            )
+        }
     }
     let bigPicture: BigPicture
     let countries: [CountryView]
@@ -247,27 +328,19 @@ nonisolated struct ServerEuropeView: Codable, Sendable {
     /// The view in the shape the "How Europe sees it" screens already use.
     var analysis: EuropeAnalysis {
         EuropeAnalysis(
-            countries: countries.map { country in
-                CountryCoverage(
-                    countryCode: country.country,
-                    countryName: Country.with(code: country.country).name,
-                    angle: country.angle,
-                    framing: country.framing,
-                    mainConcern: country.mainConcern,
-                    onlyHere: country.onlyHere,
-                    whyItMatters: country.whyItMatters,
-                    articles: country.articles.compactMap { article in
-                        URL(string: article.link).map {
-                            CoverageArticle(title: article.title, outlet: article.outlet, url: $0,
-                                            publishedAt: ServerFold.date(article.publishedAt), language: article.language)
-                        }
-                    }
-                )
-            },
+            countries: countries.map(\.coverage),
             summary: EuropeSummary(agreedFacts: bigPicture.agreedFacts, differences: bigPicture.differences),
             isAnalysed: true
         )
     }
+}
+
+/// One line of a streamed "How Europe sees it" answer: "bigPicture", "country", then "view", "none" or "busy".
+nonisolated struct EuropeLine: Decodable, Sendable {
+    let type: String
+    let bigPicture: ServerEuropeView.BigPicture?
+    let country: ServerEuropeView.CountryView?
+    let view: ServerEuropeView?
 }
 
 /// The answer to GET /v1/today?country=gb (see evenfold-server/src/index.ts, `today`).

@@ -11,7 +11,9 @@
 //     GET  /v1/folds/{id}/europe  → its "How Europe sees it" view, if it's been made
 //     POST /v1/folds/{id}/simple  → makes its "Explain Simply" version if needed (the first request makes
 //                                   it and saves it for everyone; later ones return the saved one)
-//     POST /v1/folds/{id}/europe  → the same for "How Europe sees it"
+//     POST /v1/folds/{id}/europe  → the same for "How Europe sees it" (international Folds have theirs
+//                                   ready already; with "Accept: application/x-ndjson" a new one is
+//                                   streamed part by part, see `europeOnDemand`)
 //   These two can ask Claude, so they're also limited to 10 a minute per IP address, and count towards
 //   the daily Claude cap (503 when it's reached).
 //     GET  /v1/stories?country=gb → that country's stories, newest first (at most 100)
@@ -22,9 +24,9 @@
 // Every request needs the header "X-Evenfold-Key" (the APP_KEY secret), or it gets 401.
 // Each IP address can make at most 60 requests a minute, or it gets 429.
 // Answers are kept for 60 seconds, so many people opening the app at once don't each ask the database.
-import { DailyCapReached, costOf, describe, todaysCap, type Tokens } from "./claude";
+import { DailyCapReached, capWarningShare, costOf, describe, todaysCap, type Tokens } from "./claude";
 import { makeClues } from "./clues";
-import { embedNewHeadlines, europeViewIsFresh, makeEuropeViews } from "./europe";
+import { embedNewHeadlines, europeViewIsFresh, makeEuropeViews, type EuropePart } from "./europe";
 import { makeSimpleVersions } from "./simple";
 import { collect } from "./collect";
 import { countryCodes } from "./feeds";
@@ -378,9 +380,17 @@ async function health(db: D1Database) {
     .prepare("SELECT country, COUNT(*) AS folds FROM folds WHERE status = 'ok' GROUP BY country ORDER BY country")
     .all<{ country: string; folds: number }>();
 
+  const cap = await todaysCap(db);
+  const used = usage?.requests ?? 0;
   return {
     // "ok" if news was collected in the last 30 minutes (two runs), otherwise something is wrong.
     status: minutesAgo !== null && minutesAgo <= 30 ? "ok" : "stale",
+    // Shown once 80% of today's Claude cap is used (null until then).
+    capWarning: used >= cap
+      ? `Daily Claude cap reached: ${used} of ${cap} requests used. Nothing new is made until midnight UK time.`
+      : used >= Math.ceil(cap * capWarningShare)
+        ? `${Math.round((used / cap) * 100)}% of today's Claude cap used: ${used} of ${cap} requests. New requests stop at ${cap} until midnight UK time.`
+        : null,
     lastCollection: lastRun
       ? {
           finishedAt: new Date(lastRun.finished_at as number).toISOString(),
@@ -400,9 +410,10 @@ async function health(db: D1Database) {
       day: today,
       foldsMade: usage?.folds_made ?? 0,
       foldsSkipped: usage?.folds_failed ?? 0,
-      claudeRequests: usage?.requests ?? 0,
-      // Today's cap (300, unless today has a one-day override).
-      claudeRequestCap: await todaysCap(db),
+      claudeRequests: used,
+      // Today's cap (300, unless today has a one-day override), and how much of it is used.
+      claudeRequestCap: cap,
+      claudeCapUsedPercent: Math.round((used / cap) * 100),
       inputTokens: totals.input,
       outputTokens: totals.output,
       cachedTokensWritten: totals.cacheWrite,
@@ -441,8 +452,10 @@ async function runJob(env: Env) {
 
 /**
  * After the Folds: multilingual embeddings for new headlines from every country (so "How Europe sees
- * it" can find coverage abroad when someone asks), then Guess the Side clues (through the Batches API).
- * Explain Simply and How Europe sees it are made on demand (POST /v1/folds/{id}/simple and /europe).
+ * it" can find coverage abroad), then "How Europe sees it" for new international Folds (prepared in
+ * advance, so it opens instantly; each is checked again once, 6 hours later), then Guess the Side
+ * clues (through the Batches API). Explain Simply, and How Europe sees it for other Folds, are made on
+ * demand (POST /v1/folds/{id}/simple and /europe).
  */
 async function makeExtras(env: Env) {
   const done: Record<string, unknown> = {};
@@ -450,6 +463,7 @@ async function makeExtras(env: Env) {
   const client = makeClient(env.ANTHROPIC_API_KEY);
   const steps: Array<[string, () => Promise<unknown>]> = [
     ["embeddings", () => embedNewHeadlines(env)],
+    ["europe", () => makeEuropeViews(client, env)],
     ["clues", () => makeClues(client, env.DB)],
   ];
   for (const [name, step] of steps) {
@@ -504,23 +518,59 @@ async function savedEuropeView(db: D1Database, id: string) {
 }
 
 /**
- * POST /v1/folds/{id}/europe: the saved view, or a new one. A saved view older than 3 hours is returned
- * straight away and checked for new countries in the background. 404 means there's no view to make
- * (home news, or no coverage abroad yet).
+ * POST /v1/folds/{id}/europe: the saved view, or a new one. A saved view due its one check (6 hours
+ * after it was made) is returned straight away and checked for new countries in the background.
+ * 404 means there's no view to make (no coverage abroad yet).
+ *
+ * With `Accept: application/x-ndjson`, the answer is a stream of JSON lines, so a view being made shows
+ * up part by part: {"type":"bigPicture",…} and {"type":"country",…} as soon as Claude has written them,
+ * then always one last line: {"type":"view","view":{…}} (the checked, saved view, which replaces the
+ * parts), {"type":"none"} (searched, no coverage abroad) or {"type":"busy"} (the daily cap is reached).
  */
-async function europeOnDemand(env: Env, ctx: ExecutionContext, id: string): Promise<Response> {
+async function europeOnDemand(env: Env, ctx: ExecutionContext, id: string, streams: boolean): Promise<Response> {
   const exists = await env.DB.prepare("SELECT 1 FROM folds WHERE id = ? AND status = 'ok'").bind(id).first();
   if (!exists) return error("Not found.", 404);
-  const make = () => once(`europe:${id}`, () => makeEuropeViews(makeClient(env.ANTHROPIC_API_KEY!), env, id));
+  const make = (onPart?: (part: EuropePart) => void) =>
+    once(`europe:${id}`, () => makeEuropeViews(makeClient(env.ANTHROPIC_API_KEY!), env, id, onPart));
   const fresh = await europeViewIsFresh(env.DB, id);
   const saved = await savedEuropeView(env.DB, id);
   if (saved) {
     if (!fresh) ctx.waitUntil(make().catch((caught) => console.error("[Europe] background check failed:", describe(caught))));
-    return json(JSON.stringify(saved));
+    return streams ? lines([{ type: "view", view: saved }]) : json(JSON.stringify(saved));
   }
-  if (!fresh) await make();
-  const made = await savedEuropeView(env.DB, id);
-  return made ? json(JSON.stringify(made)) : error("Not covered elsewhere yet.", 404);
+  if (!streams) {
+    if (!fresh) await make();
+    const made = await savedEuropeView(env.DB, id);
+    return made ? json(JSON.stringify(made)) : error("Not covered elsewhere yet.", 404);
+  }
+
+  // Streamed: the lines are written while the view is made (the Worker keeps running until it's done).
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  const send = (line: unknown) => writer.write(encoder.encode(JSON.stringify(line) + "\n")).catch(() => {});
+  ctx.waitUntil(
+    (async () => {
+      try {
+        if (!fresh) await make((part) => send(part));
+        const made = await savedEuropeView(env.DB, id);
+        await send(made ? { type: "view", view: made } : { type: "none" });
+      } catch (caught) {
+        if (!(caught instanceof DailyCapReached)) console.error("[Europe] streamed view failed:", describe(caught));
+        await send({ type: "busy" });
+      } finally {
+        await writer.close().catch(() => {});
+      }
+    })(),
+  );
+  return new Response(readable, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+/** JSON lines (one JSON value per line), as a finished answer. */
+function lines(values: unknown[]): Response {
+  return new Response(values.map((value) => JSON.stringify(value) + "\n").join(""), {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" },
+  });
 }
 
 export default {
@@ -565,7 +615,7 @@ export default {
         }
         if (!env.ANTHROPIC_API_KEY) return error("The server isn't set up to make this.", 503);
         try {
-          return onDemand[2] === "simple" ? await simpleOnDemand(env, onDemand[1]) : await europeOnDemand(env, ctx, onDemand[1]);
+          return onDemand[2] === "simple" ? await simpleOnDemand(env, onDemand[1]) : await europeOnDemand(env, ctx, onDemand[1], (request.headers.get("Accept") ?? "").includes("application/x-ndjson"));
         } catch (caught) {
           if (caught instanceof DailyCapReached) return error("Evenfold is busy right now. Please try again later.", 503);
           throw caught;

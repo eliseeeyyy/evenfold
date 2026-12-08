@@ -16,6 +16,8 @@ import { ukDate } from "./time";
 export const model = "claude-haiku-5-5";
 /** The most Claude requests a day, across all countries (retries and batch requests count too). */
 export const dailyRequestCap = 300;
+/** A "[Cap]" warning is logged (and shown in /v1/health) once this share of the day's cap is used. */
+export const capWarningShare = 0.8;
 /**
  * Claude Haiku 5.5's price in US dollars per million tokens (for prompts under 100K tokens).
  * Cached instructions cost 1.25× the input price the first time (written) and 0.1× after (read).
@@ -53,7 +55,7 @@ export async function todaysCap(db: D1Database): Promise<number> {
  * so requests made at the same time can't squeeze past the cap. Returns false when the cap is reached.
  */
 export async function reserveRequests(db: D1Database, count = 1): Promise<boolean> {
-  const row = await db
+  const row: { requests: number } | null = await db
     .prepare(
       `INSERT INTO claude_usage (day, requests) VALUES (?, ?)
        ON CONFLICT (day) DO UPDATE SET requests = requests + excluded.requests
@@ -62,7 +64,14 @@ export async function reserveRequests(db: D1Database, count = 1): Promise<boolea
     )
     .bind(ukDate(), count, dailyRequestCap)
     .first<{ requests: number }>();
-  return row !== null;
+  if (row === null) return false;
+  // Just passed 80% of today's cap: warn once (only the request that crosses the line logs it).
+  const cap = await todaysCap(db);
+  const line = Math.ceil(cap * capWarningShare);
+  if (row.requests >= line && row.requests - count < line) {
+    console.warn(`[Cap] ${row.requests} of today's ${cap} Claude requests used (${Math.round((row.requests / cap) * 100)}%): new requests stop at ${cap} until midnight UK time`);
+  }
+  return true;
 }
 
 /** Takes back a counted request that never reached Claude (the connection failed), so it doesn't use up the cap. */
@@ -145,6 +154,9 @@ function waitBeforeRetry(error: unknown): number {
  * one retry for temporary errors. Throws `DailyCapReached` when the day's cap is used up.
  * - Parameter label: what the request is for, e.g. `gb "Reform UK…"`, for the logs.
  * - Parameter kind: which kind of work it's for (fold, simple, europe or clues), for /v1/health.
+ * - Parameter onText: if given, the answer is streamed (`client.messages.stream`, which works with
+ *   structured output too: the JSON arrives piece by piece, and is still checked and read at the end).
+ *   Called with all the text so far, each time more arrives.
  */
 export async function ask<Params extends Parameters<Anthropic["messages"]["parse"]>[0]>(
   client: Anthropic,
@@ -152,11 +164,14 @@ export async function ask<Params extends Parameters<Anthropic["messages"]["parse
   params: Params,
   label: string,
   kind: UsageKind = "fold",
+  onText?: (soFar: string) => void,
 ) {
   for (let attempt = 1; ; attempt++) {
     if (!(await reserveRequests(db))) throw new DailyCapReached();
     try {
-      const response = await client.messages.parse(params);
+      const response = onText
+        ? await client.messages.stream(params).on("text", (_delta, soFar) => onText(soFar)).finalMessage()
+        : await client.messages.parse(params);
       const tokens = tokensOf(response.usage);
       await recordTokens(db, kind, tokens);
       console.log(
