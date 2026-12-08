@@ -7,7 +7,7 @@
   // Which version of Cloudflare's runtime to use (keeps behaviour stable over time).
   "compatibility_date": "2026-11-01",
 
-  // The Cron Triggers: collect the news every 2 minutes, make Folds every 5 (see `scheduled` in index.ts).
+  // The Cron Triggers: collect the news every 2 minutes (every source each 10 minutes), make Folds every 5 (see `scheduled` in index.ts).
   "triggers": {
     "crons": ["*/2 * * * *", "*/5 * * * *"]
   },

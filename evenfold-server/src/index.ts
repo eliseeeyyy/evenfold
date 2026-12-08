@@ -2,7 +2,8 @@
 //
 // It does two things:
 // - `scheduled` (the Cron Triggers in wrangler.jsonc):
-//   - every 2 minutes it collects news (collect.ts), so new headlines reach Today within minutes;
+//   - every 2 minutes it collects news from the fast sources (news sitemaps and UK and Irish feeds),
+//     and every 10 minutes from every source (collect.ts), so new headlines reach Today within minutes;
 //   - every 5 minutes it makes Folds of the biggest new or changed stories with Claude Haiku (make.ts),
 //     prepares "How Europe sees it" for new international Folds, and from 06:00 UK time picks each
 //     country's Daily Fold. Never two of these at once (a lock in the job_locks table).
@@ -319,6 +320,24 @@ async function today(db: D1Database, country: string) {
   };
 }
 
+/** A saved Today answer older than this is made again when asked for (normally runs keep it fresh). */
+const savedTodayFor = 10 * 60 * 1000;
+
+/** Makes a country's Today answer and saves it for the app's requests. Returns the answer's JSON. */
+async function saveToday(db: D1Database, country: string): Promise<string> {
+  const body = JSON.stringify(await today(db, country));
+  await db
+    .prepare("INSERT INTO today_answers (country, json, made_at) VALUES (?, ?, ?) ON CONFLICT (country) DO UPDATE SET json = excluded.json, made_at = excluded.made_at")
+    .bind(country, body, Date.now())
+    .run();
+  return body;
+}
+
+/** Makes Today again for the UK and Ireland, after a run that changed something. */
+async function refreshToday(db: D1Database): Promise<void> {
+  for (const country of foldedCountries) await saveToday(db, country);
+}
+
 // MARK: - Stories (step 1)
 
 /** GET /v1/stories?country=gb */
@@ -477,7 +496,10 @@ async function foldJob(env: Env) {
   try {
     const folds = await makeFolds(env);
     const daily = await pickDailyFolds(env);
+    // Today first (new Folds show straight away), then the extras, then Today again for their Europe views.
+    await refreshToday(env.DB);
     const extras = await makeExtras(env);
+    if ((extras.europe as { written?: number } | undefined)?.written) await refreshToday(env.DB);
     return { folds, daily, extras };
   } finally {
     await env.DB.prepare("DELETE FROM job_locks WHERE name = 'folds'").run();
@@ -663,6 +685,12 @@ export default {
         if (!countryCodes.has(country) || country === "europe") {
           return error("Unknown country. Use a two-letter code like ?country=gb.", 400);
         }
+        // The UK and Ireland: the saved answer (made after each run), so this costs almost nothing.
+        if (foldedCountries.includes(country)) {
+          const saved = await env.DB.prepare("SELECT json, made_at FROM today_answers WHERE country = ?").bind(country).first<{ json: string; made_at: number }>();
+          if (saved && Date.now() - saved.made_at < savedTodayFor) return json(saved.json);
+          return json(await saveToday(env.DB, country));
+        }
         return cached(`today:${country}`, () => today(env.DB, country));
       }
       if (url.pathname === "/v1/folds") {
@@ -703,8 +731,15 @@ export default {
     }
   },
 
-  // The Cron Triggers (wrangler.jsonc): every 2 minutes collects the news, every 5 minutes makes Folds.
+  // The Cron Triggers (wrangler.jsonc): every 2 minutes collects the news (every source on the 10th
+  // minute, the fast ones otherwise), every 5 minutes makes Folds.
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(controller.cron === "*/5 * * * *" ? foldJob(env) : collect(env.DB));
+    const minute = new Date(controller.scheduledTime).getUTCMinutes();
+    if (controller.cron === "*/5 * * * *") {
+      ctx.waitUntil(foldJob(env));
+      return;
+    }
+    // New stories: make Today again, so they reach the app within this run.
+    ctx.waitUntil(collect(env.DB, minute % 10 === 0 ? "all" : "fast").then((report) => (report.storiesNew > 0 ? refreshToday(env.DB) : undefined)));
   },
 } satisfies ExportedHandler<Env>;

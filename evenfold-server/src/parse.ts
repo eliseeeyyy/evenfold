@@ -95,3 +95,37 @@ export function readFeed(xml: string): FeedItem[] {
     };
   });
 }
+
+/** One article from a Google News sitemap: just its headline, link, publish time and photo. */
+export interface SitemapItem {
+  title: string;
+  link: string;
+  dateText: string;
+  imageURL: string;
+}
+
+/** The text inside the first <tag>…</tag> in `block`, without a CDATA wrapper. */
+function tagText(block: string, tag: string): string {
+  const match = block.match(new RegExp(`<${tag}[^>]*>\\s*(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?\\s*</${tag}>`));
+  return match?.[1]?.trim() ?? "";
+}
+
+/**
+ * Reads a Google News sitemap (<urlset> of <url> blocks with <news:title> and <news:publication_date>).
+ * Sitemaps can be large (500 articles), and their format is always the same, so they're read with a
+ * few simple patterns instead of the full XML reader, which uses much less of the server's time.
+ * Throws if it isn't a news sitemap.
+ */
+export function readSitemap(xml: string): SitemapItem[] {
+  if (!xml.includes("<urlset")) throw new Error("not a sitemap (no <urlset> found)");
+  const items: SitemapItem[] = [];
+  for (const match of xml.matchAll(/<url>([\s\S]*?)<\/url>/g)) {
+    const block = match[1]!;
+    const title = tagText(block, "news:title");
+    // Not a news entry (e.g. a section page): skipped.
+    if (!title) continue;
+    items.push({ title, link: tagText(block, "loc"), dateText: tagText(block, "news:publication_date"), imageURL: tagText(block, "image:loc") });
+  }
+  if (items.length === 0) throw new Error("not a news sitemap (no <news:title> found)");
+  return items;
+}
